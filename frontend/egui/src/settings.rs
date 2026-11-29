@@ -1,10 +1,10 @@
-use egui::{ComboBox, Grid, ScrollArea, Slider, Ui, WidgetText};
+use egui::{ComboBox, Grid, ScrollArea, Slider, Ui, ViewportCommand, WidgetText};
 use fluxemu_environment::graphics::GraphicsApi;
 use fluxemu_frontend::Platform;
 use rust_i18n::t;
 use strum::IntoEnumIterator;
 
-use crate::Frontend;
+use crate::{Frontend, icon};
 
 impl<P: Platform> Frontend<P> {
     pub fn handle_settings(&mut self, ui: &mut Ui) {
@@ -25,6 +25,18 @@ impl<P: Platform> Frontend<P> {
                     .num_columns(2)
                     .show(ui, |ui| {
                         let environment = self.core.environment_mut();
+
+                        ui.label(t!("settings.fullscreen"));
+                        if ui
+                            .toggle_value(&mut environment.graphics.fullscreen, icon::FULLSCREEN)
+                            .changed()
+                        {
+                            ui.send_viewport_cmd(ViewportCommand::Fullscreen(
+                                environment.graphics.fullscreen,
+                            ));
+                        }
+
+                        ui.end_row();
 
                         ui.label(t!("settings.graphics_api"))
                             .on_hover_text(t!("settings.requires_restart"));

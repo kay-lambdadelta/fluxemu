@@ -17,7 +17,7 @@ use std::{f32::consts::FRAC_PI_4, sync::Arc};
 
 use egui::{
     Align, Align2, CentralPanel, FontDefinitions, FontId, Frame, FullOutput, Id, Layout, RawInput,
-    Sense, Vec2, vec2,
+    Sense, Vec2, ViewportCommand, vec2,
 };
 use fluxemu_frontend::{
     FrontendCore, FrontendEvent, Platform, SlotKind, notification::NotificationReceiver,
@@ -57,6 +57,7 @@ pub struct Frontend<P: Platform> {
     notification_marquee: NotificationMarquee,
     font_definitions: FontDefinitions,
     egui_input_translator: EguiInputTranslator,
+    initial_fullscreen_applied: bool,
     /// ID of area where framebuffers will be drawn
     machine_view_area: Id,
 }
@@ -86,6 +87,7 @@ impl<P: Platform> Frontend<P> {
             notification_marquee: NotificationMarquee::default(),
             font_definitions,
             egui_input_translator: EguiInputTranslator::default(),
+            initial_fullscreen_applied: false,
             machine_view_area: Id::unique(format!(
                 "{}/machine_framebuffer_display_area",
                 env!("CARGO_CRATE_NAME")
@@ -138,6 +140,12 @@ impl<P: Platform> Frontend<P> {
         self.handle_core_events();
 
         let full_output = self.egui_context.clone().run_ui(external_input, |ui| {
+            if !std::mem::replace(&mut self.initial_fullscreen_applied, true) {
+                ui.send_viewport_cmd(ViewportCommand::Fullscreen(
+                    self.core.environment().graphics.fullscreen,
+                ));
+            }
+
             self.notification_marquee.show(ui);
 
             self.menu_panel.machine_running = self.core.machine().is_some();

@@ -36,4 +36,6 @@ pub struct GraphicsSettings {
     /// Shader the UI is currently using
     #[serde(default)]
     pub shader: PathBuf,
+    #[serde(default)]
+    pub fullscreen: bool,
 }

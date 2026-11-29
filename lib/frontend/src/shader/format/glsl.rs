@@ -43,7 +43,8 @@ impl ShaderFormat for Glsl {
         let (_, fragment) = split_version(&shader.fragment);
 
         Ok(format!(
-            "{version}\n#ifdef VERTEX\n\n{vertex}\n\n#endif\n#ifdef FRAGMENT\n\n{fragment}\n\n#endif\n"
+            "{version}\n#ifdef VERTEX\n\n{vertex}\n\n#endif\n#ifdef \
+             FRAGMENT\n\n{fragment}\n\n#endif\n"
         ))
     }
 }

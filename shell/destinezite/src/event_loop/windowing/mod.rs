@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Instant};
 
-use egui::{Context, ViewportId};
+use egui::{Context, ViewportId, ViewportInfo};
 use fluxemu_database::ProgramDatabase;
 use fluxemu_environment::Environment;
 use fluxemu_frontend::{
@@ -120,6 +120,7 @@ enum Message {
 struct WindowingContext<R> {
     window: Window,
     egui_winit_context: egui_winit::State,
+    viewport_info: ViewportInfo,
     graphics_runtime: R,
 }
 
@@ -152,10 +153,14 @@ impl<R: ProducableGraphicsRuntime<Window> + EguiCapableGraphicsRuntime> Applicat
             Some(graphics_runtime.max_texture_side() as usize),
         );
 
+        let mut viewport_info = ViewportInfo::default();
+        egui_winit::update_viewport_info(&mut viewport_info, egui_context, &window.0, true);
+
         self.windowing_context = Some(WindowingContext {
             window,
             graphics_runtime,
             egui_winit_context,
+            viewport_info,
         });
     }
 
@@ -169,6 +174,7 @@ impl<R: ProducableGraphicsRuntime<Window> + EguiCapableGraphicsRuntime> Applicat
             window,
             graphics_runtime,
             egui_winit_context,
+            viewport_info,
         } = self.windowing_context.as_mut().unwrap();
         let frontend = &mut self.frontend;
 
@@ -188,11 +194,34 @@ impl<R: ProducableGraphicsRuntime<Window> + EguiCapableGraphicsRuntime> Applicat
                     graphics_runtime.refresh_surface();
                 }
 
-                let raw_input = egui_winit_context.take_egui_input(&window.0);
-                let full_output = frontend.run(raw_input, graphics_runtime);
+                egui_winit::update_viewport_info(
+                    viewport_info,
+                    frontend.egui_context(),
+                    &window.0,
+                    false,
+                );
+
+                let mut raw_input = egui_winit_context.take_egui_input(&window.0);
+                raw_input
+                    .viewports
+                    .insert(ViewportId::ROOT, viewport_info.clone());
+
+                let mut full_output = frontend.run(raw_input, graphics_runtime);
 
                 egui_winit_context
                     .handle_platform_output(&window.0, full_output.platform_output.clone());
+
+                if let Some(viewport_output) =
+                    full_output.viewport_output.get_mut(&ViewportId::ROOT)
+                {
+                    egui_winit::process_viewport_commands(
+                        frontend.egui_context(),
+                        viewport_info,
+                        std::mem::take(&mut viewport_output.commands),
+                        &window.0,
+                        &mut Vec::new(),
+                    );
+                }
 
                 graphics_runtime.present(frontend.egui_context(), BLACK, full_output);
             }
@@ -231,6 +260,7 @@ impl<R: ProducableGraphicsRuntime<Window> + EguiCapableGraphicsRuntime> Applicat
                         window,
                         graphics_runtime,
                         egui_winit_context,
+                        ..
                     } = self.windowing_context.as_mut().unwrap();
                     setup_egui_context(egui_context, self.event_loop_proxy.clone(), window.clone());
 

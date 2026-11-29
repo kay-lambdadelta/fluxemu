@@ -79,6 +79,9 @@ en = "Graphics"
 [settings.graphics_api]
 en = "Graphics API"
 
+[settings.fullscreen]
+en = "Fullscreen"
+
 [settings.shader]
 en = "Shader"
 

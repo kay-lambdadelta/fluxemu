@@ -48,6 +48,7 @@ pub fn load_environment() -> Environment {
         gamepads: BTreeMap::default(),
         graphics: GraphicsSettings {
             shader: PathBuf::from("standard"),
+            fullscreen: true,
             ..Default::default()
         },
         audio: AudioSettings::default(),

@@ -29,6 +29,7 @@ const ICONS: &[Icon] = &[
     Icon::Search,
     Icon::Settings,
     Icon::TriangleAlert,
+    Icon::Fullscreen,
 ];
 
 const ENGLISH_UNITED_STATES: u16 = 0x0409;
