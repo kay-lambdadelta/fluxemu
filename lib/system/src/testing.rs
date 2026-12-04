@@ -11,7 +11,7 @@ use fluxemu_input::{DirectionPart, InputShape, InputState};
 use fluxemu_math::range::ContiguousRange;
 use fluxemu_paths::load_environment;
 use fluxemu_platform::TestPlatform;
-use fluxemu_program::{Manifest, ProgramManager};
+use fluxemu_program::{Manifest, ProgramManager, RomId};
 use fluxemu_runtime::{
     graphics::Submitter,
     machine::{Machine, RuntimeGuard},
@@ -36,8 +36,7 @@ const BLARGG_TEXT_LIMIT: usize = 0x1000;
 pub enum TestRom {
     Stored {
         name: &'static str,
-        /// String literal of a RomId, which is a BLAKE3 hash
-        id: &'static str,
+        id: RomId,
     },
     Embedded {
         file_name: &'static str,
@@ -95,12 +94,7 @@ impl Context {
         self.runtime.block_on(async {
             match rom {
                 TestRom::Stored { name: _, id } => {
-                    let id = match id.parse() {
-                        Ok(id) => id,
-                        Err(_) => {
-                            return None;
-                        }
-                    };
+                    let id = *id;
 
                     let digest = self.program_manager.digest(id).await.unwrap()?;
 

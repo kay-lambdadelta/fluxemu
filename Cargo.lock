@@ -2152,6 +2152,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluxemu-macros"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "fluxemu-math"
 version = "0.0.1"
 dependencies = [
@@ -2414,6 +2424,7 @@ dependencies = [
  "fluxemu-definition-mos6532",
  "fluxemu-graphics",
  "fluxemu-input",
+ "fluxemu-macros",
  "fluxemu-math",
  "fluxemu-platform",
  "fluxemu-program",
@@ -2435,6 +2446,7 @@ version = "0.0.1"
 dependencies = [
  "fluxemu-definition-mos6502",
  "fluxemu-graphics",
+ "fluxemu-macros",
  "fluxemu-math",
  "fluxemu-platform",
  "fluxemu-program",
@@ -2474,6 +2486,7 @@ dependencies = [
  "fluxemu-definition-mos6502",
  "fluxemu-graphics",
  "fluxemu-input",
+ "fluxemu-macros",
  "fluxemu-math",
  "fluxemu-platform",
  "fluxemu-program",
@@ -2502,6 +2515,7 @@ dependencies = [
  "fluxemu-audio",
  "fluxemu-graphics",
  "fluxemu-input",
+ "fluxemu-macros",
  "fluxemu-math",
  "fluxemu-platform",
  "fluxemu-program",

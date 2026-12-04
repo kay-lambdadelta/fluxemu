@@ -1,8 +1,9 @@
-use std::{error::Error, ops::RangeInclusive, str::FromStr};
+use std::{error::Error, ops::RangeInclusive};
 
+use fluxemu_macros::rom_id;
 use fluxemu_math::range::ContiguousRange;
 use fluxemu_platform::Platform;
-use fluxemu_program::{AtariSystem, RomId, SystemId};
+use fluxemu_program::{AtariSystem, SystemId};
 use fluxemu_runtime::{
     machine::builder::{MachineBuilder, MachineError, SealedMachineBuilder},
     memory::{Address, MapTarget, MemoryMapCommand, Permissions},
@@ -66,7 +67,7 @@ impl<P: Platform> System<P> for AtariLynx {
             .program_manager()
             .load(
                 // "[BIOS] Atari Lynx (World).lyx"
-                RomId::from_str("e4ed47fae31693e016b081c6bda48da5b70d7ccb").unwrap(),
+                rom_id!("d51587576d6b72027acbd2068fa9a8bde0ea1d8d0443c7a0316553e259e41f67"),
             )
             .await?
             .ok_or("Atari Lynx requires the BIOS ROM")?;

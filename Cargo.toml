@@ -143,6 +143,7 @@ fluxemu-frontend = { path = "lib/frontend" }
 fluxemu-graphics = { path = "lib/graphics" }
 fluxemu-input = { path = "lib/input" }
 fluxemu-locale = { path = "lib/locale" }
+fluxemu-macros = { path = "lib/macros" }
 fluxemu-math = { path = "lib/math" }
 fluxemu-paths = { path = "lib/paths" }
 fluxemu-platform = { path = "lib/platform" }
