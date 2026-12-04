@@ -261,7 +261,9 @@ impl<D: WebgpuCompatibleDisplayContext> EguiCapableGraphicsRuntime for WebgpuGra
                 self.display_handle.pre_present_notify();
                 queue.present(surface_texture);
             }
-            _ => {
+            current_surface_texture => {
+                drop(current_surface_texture);
+
                 self.refresh_surface();
             }
         }
