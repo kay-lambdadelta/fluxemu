@@ -9,3 +9,7 @@ url = https://github.com/christopherpow/nes-test-roms
 [submodule "external/coi-serviceworker"]
 path = external/coi-serviceworker
 url = https://github.com/gzuidhof/coi-serviceworker
+
+[submodule "external/single-step-tests/sm83"]
+path = external/single-step-tests/sm83
+url = https://github.com/SingleStepTests/sm83
