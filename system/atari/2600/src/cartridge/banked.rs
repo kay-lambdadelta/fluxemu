@@ -7,7 +7,7 @@ use fluxemu_runtime::{
     component::{Component, config::ComponentConfig},
     machine::builder::ComponentBuilder,
     memory::{
-        Address, AddressSpaceId, MapTarget, MemoryError, MemoryErrorType, MemoryMapCommand,
+        Address, AddressSpaceId, Layer, MapTarget, MemoryError, MemoryErrorType, MemoryMapCommand,
         Permissions,
     },
     persistence::PersistentComponentState,
@@ -133,6 +133,7 @@ impl<P: Platform> ComponentConfig<P> for BankedCartConfig {
         component_builder.map_memory(
             self.cpu_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: get_cart_range(),
                 permissions: Permissions::READ,
                 target: MapTarget::Component(my_path),

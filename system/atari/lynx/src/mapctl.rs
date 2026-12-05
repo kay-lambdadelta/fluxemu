@@ -6,7 +6,9 @@ use fluxemu_runtime::{
     ResourcePath, RuntimeHandle,
     component::{Component, config::ComponentConfig},
     machine::builder::ComponentBuilder,
-    memory::{Address, AddressSpaceId, MapTarget, MemoryError, MemoryMapCommand, Permissions},
+    memory::{
+        Address, AddressSpaceId, Layer, MapTarget, MemoryError, MemoryMapCommand, Permissions,
+    },
     path::ComponentPath,
     persistence::PersistentComponentState,
 };
@@ -46,6 +48,7 @@ impl Mapctl {
         let mut remapping_commands = Vec::default();
 
         remapping_commands.push(MemoryMapCommand::Map {
+            layer: Layer::BASE,
             range: 0x0000..=0xffff,
             target: MapTarget::Memory {
                 path: self.config.ram.clone(),
@@ -56,6 +59,7 @@ impl Mapctl {
 
         if self.state.status.suzy {
             remapping_commands.push(MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: SUZY_ADDRESSES,
                 target: MapTarget::Component(self.config.suzy.clone()),
                 permissions: Permissions::ALL,
@@ -64,6 +68,7 @@ impl Mapctl {
 
         if self.state.status.mikey {
             remapping_commands.push(MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: MIKEY_ADDRESSES,
                 target: MapTarget::Component(self.config.mikey.clone()),
                 permissions: Permissions::ALL,
@@ -71,12 +76,14 @@ impl Mapctl {
         }
 
         remapping_commands.push(MemoryMapCommand::Unmap {
+            layer: Layer::BASE,
             range: RESERVED_MEMORY_ADDRESS..=RESERVED_MEMORY_ADDRESS,
             permissions: Permissions::ALL,
         });
 
         if self.state.status.vector {
             remapping_commands.push(MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: VECTOR_ADDRESSES,
                 target: MapTarget::Component(self.config.vector.clone()),
                 permissions: Permissions::ALL,
@@ -84,6 +91,7 @@ impl Mapctl {
         }
 
         remapping_commands.push(MemoryMapCommand::Map {
+            layer: Layer::BASE,
             range: MAPCTL_ADDRESS..=MAPCTL_ADDRESS,
             target: MapTarget::Component(self.path.clone()),
             permissions: Permissions::ALL,
@@ -155,6 +163,7 @@ impl<P: Platform> ComponentConfig<P> for MapctlConfig {
         component_builder.map_memory(
             self.cpu_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: RangeInclusive::from_single(0xfff9),
                 permissions: Permissions::ALL,
                 target: MapTarget::Component(my_path.clone()),

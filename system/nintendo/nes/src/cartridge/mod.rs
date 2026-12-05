@@ -8,7 +8,7 @@ use fluxemu_runtime::{
     ResourcePath,
     component::Component,
     machine::builder::ComponentBuilder,
-    memory::{Address, AddressSpaceId, MapTarget, MemoryMapCommand, Permissions},
+    memory::{Address, AddressSpaceId, Layer, MapTarget, MemoryMapCommand, Permissions},
 };
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,7 @@ impl CartParams {
         Ok(component_builder.map_memory(
             self.ppu_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: RangeInclusive::from_start_and_length(0x0000, size),
                 permissions: Permissions::ALL,
                 target: MapTarget::Memory {
@@ -124,6 +125,7 @@ impl Mirroring {
             .into_iter()
             .zip(layout)
             .map(|(range, nametable_index)| MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range,
                 permissions: Permissions::ALL,
                 target: MapTarget::Memory {

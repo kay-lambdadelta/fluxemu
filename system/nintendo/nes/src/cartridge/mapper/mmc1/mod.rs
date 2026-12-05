@@ -10,7 +10,9 @@ use fluxemu_runtime::{
         config::{ComponentConfig, LateContext},
     },
     machine::builder::ComponentBuilder,
-    memory::{Address, AddressSpaceId, MapTarget, MemoryError, MemoryMapCommand, Permissions},
+    memory::{
+        Address, AddressSpaceId, Layer, MapTarget, MemoryError, MemoryMapCommand, Permissions,
+    },
     persistence::PersistentComponentState,
 };
 use serde::{Deserialize, Serialize};
@@ -307,6 +309,7 @@ impl<P: Platform> ComponentConfig<P> for Mmc1Config {
             let cb = cb.map_memory(
                 self.params.cpu_address_space,
                 [MemoryMapCommand::Map {
+                    layer: Layer::BASE,
                     range: RangeInclusive::from_start_and_length(0x6000, 0x2000),
                     permissions: Permissions::ALL,
                     target: MapTarget::Memory {
@@ -325,6 +328,7 @@ impl<P: Platform> ComponentConfig<P> for Mmc1Config {
         component_builder.map_memory(
             self.params.cpu_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: 0x8000..=0xffff,
                 permissions: Permissions::WRITE,
                 target: MapTarget::Component(my_path.clone()),

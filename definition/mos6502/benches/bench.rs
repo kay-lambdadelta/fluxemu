@@ -10,7 +10,7 @@ use fluxemu_math::range::ContiguousRange;
 use fluxemu_runtime::{
     graphics::Submitter,
     machine::Machine,
-    memory::{MapTarget, MemoryMapCommand, Permissions},
+    memory::{Layer, MapTarget, MemoryMapCommand, Permissions},
     scheduler::Frequency,
 };
 
@@ -68,6 +68,7 @@ fn build_machine<V: Variant>() -> Arc<Machine> {
     let machine = machine.map_memory(
         address_space,
         [MemoryMapCommand::Map {
+            layer: Layer::BASE,
             range: RangeInclusive::from_start_and_length(0, 0x10000),
             permissions: Permissions::ALL,
             target: MapTarget::Memory {

@@ -4,7 +4,9 @@ use fluxemu_platform::Platform;
 use fluxemu_runtime::{
     component::{Component, config::ComponentConfig},
     machine::builder::ComponentBuilder,
-    memory::{Address, AddressSpaceId, MapTarget, MemoryError, MemoryMapCommand, Permissions},
+    memory::{
+        Address, AddressSpaceId, Layer, MapTarget, MemoryError, MemoryMapCommand, Permissions,
+    },
 };
 
 use crate::SUZY_ADDRESSES;
@@ -185,6 +187,7 @@ impl<P: Platform> ComponentConfig<P> for SuzyConfig {
         component_builder.map_memory(
             self.cpu_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: SUZY_ADDRESSES,
                 permissions: Permissions::ALL,
                 target: MapTarget::Component(my_path),

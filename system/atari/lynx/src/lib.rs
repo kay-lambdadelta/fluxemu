@@ -6,7 +6,7 @@ use fluxemu_platform::Platform;
 use fluxemu_program::{AtariSystem, SystemId};
 use fluxemu_runtime::{
     machine::builder::{MachineBuilder, MachineError, SealedMachineBuilder},
-    memory::{Address, MapTarget, MemoryMapCommand, Permissions},
+    memory::{Address, Layer, MapTarget, MemoryMapCommand, Permissions},
 };
 use fluxemu_system::System;
 use mapctl::MapctlConfig;
@@ -46,6 +46,7 @@ impl<P: Platform> System<P> for AtariLynx {
         let machine_builder = machine_builder.map_memory(
             cpu_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: RangeInclusive::from_start_and_length(0, 0x10000),
                 permissions: Permissions::ALL,
                 target: MapTarget::Memory {
@@ -58,6 +59,7 @@ impl<P: Platform> System<P> for AtariLynx {
         let machine_builder = machine_builder.map_memory(
             cpu_address_space,
             [MemoryMapCommand::Unmap {
+                layer: Layer::BASE,
                 range: RangeInclusive::from_single(RESERVED_MEMORY_ADDRESS),
                 permissions: Permissions::ALL,
             }],

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fmt::Debug,
     hash::Hash,
     ops::RangeInclusive,
@@ -6,9 +7,9 @@ use std::{
 };
 
 use bytes::Bytes;
-use fluxemu_math::range::ContiguousRange;
+use fluxemu_math::range::{ContiguousRange, RangeIntersection};
 pub use private_ram::PrivateRam;
-use rangemap::RangeInclusiveMap;
+use rangemap::{RangeInclusiveMap, RangeInclusiveSet};
 pub(crate) use registry::{
     LocalMemoryRegistryData, MemoryId, MemoryRegistryData, RegionInitializationData,
 };
@@ -148,10 +149,60 @@ impl Debug for MemoryError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Layer(u8);
+
+impl Layer {
+    pub const BASE: Self = Self(0);
+
+    pub const fn new(priority: u8) -> Self {
+        Self(priority)
+    }
+
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct MasterTables {
-    read: RangeInclusiveMap<Address, MasterTableEntry>,
-    write: RangeInclusiveMap<Address, MasterTableEntry>,
+    read: LayeredTable,
+    write: LayeredTable,
+}
+
+#[derive(Debug, Default, Clone)]
+struct LayeredTable {
+    layers: BTreeMap<Layer, RangeInclusiveMap<Address, MasterTableEntry>>,
+    effective: RangeInclusiveMap<Address, MasterTableEntry>,
+}
+
+impl LayeredTable {
+    fn insert(&mut self, layer: Layer, range: RangeInclusive<Address>, entry: MasterTableEntry) {
+        self.layers.entry(layer).or_default().insert(range, entry);
+    }
+
+    fn remove(&mut self, layer: Layer, range: RangeInclusive<Address>) {
+        if let Some(table) = self.layers.get_mut(&layer) {
+            table.remove(range);
+
+            if table.is_empty() {
+                self.layers.remove(&layer);
+            }
+        }
+    }
+
+    fn flatten(&mut self, dirty: &RangeInclusiveSet<Address>) {
+        for dirty_range in dirty.iter() {
+            self.effective.remove(dirty_range.clone());
+
+            for table in self.layers.values() {
+                for (entry_range, entry) in table.overlapping(dirty_range.clone()) {
+                    self.effective
+                        .insert(entry_range.intersection(dirty_range), entry.clone());
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -162,7 +213,10 @@ enum MasterTableEntry {
         region_base: Address,
         length: usize,
     },
-    ImmutableMemory(Bytes),
+    ImmutableMemory {
+        source_base: Address,
+        bytes: Bytes,
+    },
     Component(ComponentPath),
     Mirror {
         source_base: Address,
@@ -174,6 +228,20 @@ impl PartialEq for MasterTableEntry {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Component(a), Self::Component(b)) => a == b,
+            (
+                Self::ImmutableMemory {
+                    source_base: source_base_a,
+                    bytes: bytes_a,
+                },
+                Self::ImmutableMemory {
+                    source_base: source_base_b,
+                    bytes: bytes_b,
+                },
+            ) => {
+                source_base_a == source_base_b
+                    && bytes_a.as_ptr() == bytes_b.as_ptr()
+                    && bytes_a.len() == bytes_b.len()
+            }
             (
                 Self::Mirror {
                     source_base: source_base_a,
@@ -250,7 +318,9 @@ impl AddressSpaceData {
     pub(crate) fn hash_memory_map(&self, hasher: &mut blake3::Hasher) {
         let master = self.master.lock().unwrap();
 
-        for table in [&master.read, &master.write] {
+        for (layer, table) in master.read.layers.iter().chain(&master.write.layers) {
+            hasher.update(&[layer.get()]);
+
             for (range, entry) in table.iter() {
                 hasher.update(&range.start().to_le_bytes());
                 hasher.update(&range.end().to_le_bytes());
@@ -268,8 +338,9 @@ impl AddressSpaceData {
                         hasher.update(&region_base.to_le_bytes());
                         hasher.update(&length.to_le_bytes());
                     }
-                    MasterTableEntry::ImmutableMemory(bytes) => {
+                    MasterTableEntry::ImmutableMemory { source_base, bytes } => {
                         hasher.update(b"immutable");
+                        hasher.update(&source_base.to_le_bytes());
                         hasher.update(bytes);
                     }
                     MasterTableEntry::Component(path) => {
@@ -333,16 +404,26 @@ pub enum MemoryMapCommand {
     Map {
         range: RangeInclusive<Address>,
         permissions: Permissions,
+        layer: Layer,
         target: MapTarget,
     },
     /// Clear a memory range
     Unmap {
         range: RangeInclusive<Address>,
         permissions: Permissions,
+        layer: Layer,
     },
 }
 
 impl MemoryMapCommand {
+    pub fn on_layer(mut self, new_layer: Layer) -> Self {
+        match &mut self {
+            Self::Map { layer, .. } | Self::Unmap { layer, .. } => *layer = new_layer,
+        }
+
+        self
+    }
+
     pub fn with_component(
         path: ComponentPath,
         input: impl IntoIterator<Item = (RangeInclusive<Address>, Permissions)>,
@@ -351,6 +432,7 @@ impl MemoryMapCommand {
             .into_iter()
             .map(move |(range, permissions)| Self::Map {
                 permissions,
+                layer: Layer::BASE,
                 range,
                 target: MapTarget::Component(path.clone()),
             })
@@ -363,6 +445,7 @@ impl MemoryMapCommand {
     ) -> Self {
         Self::Map {
             permissions,
+            layer: Layer::BASE,
             target: MapTarget::Mirror {
                 destination: RangeInclusive::from_start_and_length(destination, source.len()),
             },
@@ -375,6 +458,7 @@ impl MemoryMapCommand {
 
         Self::Map {
             permissions: Permissions::READ,
+            layer: Layer::BASE,
             range: RangeInclusive::from_start_and_length(base, buffer.len()),
             target: MapTarget::ImmutableMemory(buffer),
         }
@@ -386,6 +470,7 @@ impl MemoryMapCommand {
     ) -> impl Iterator<Item = Self> {
         input.into_iter().map(move |(base, permissions)| Self::Map {
             permissions,
+            layer: Layer::BASE,
             range: RangeInclusive::from_start_and_length(base, destination.len()),
             target: MapTarget::Mirror {
                 destination: destination.clone(),

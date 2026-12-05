@@ -14,7 +14,7 @@ use fluxemu_program::{NintendoSystem, SystemId};
 use fluxemu_runtime::{
     ResourcePath,
     machine::builder::{MachineBuilder, RomRequirement, SealedMachineBuilder},
-    memory::{AddressSpaceId, MapTarget, MemoryMapCommand, Permissions},
+    memory::{AddressSpaceId, Layer, MapTarget, MemoryMapCommand, Permissions},
 };
 use fluxemu_system::System;
 use ppu::PpuConfig;
@@ -77,6 +77,7 @@ impl<P: Platform> System<P> for Nes {
         let machine_builder = machine_builder.map_memory(
             cpu_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: work_ram_range.clone(),
                 permissions: Permissions::ALL,
                 target: MapTarget::Memory {

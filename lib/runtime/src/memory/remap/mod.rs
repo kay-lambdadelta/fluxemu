@@ -34,21 +34,21 @@ impl AddressSpaceData {
         dirty.insert(0..=max);
 
         let current_read = self.read_table.load(Ordering::Acquire, guard);
-        let read_table =
-            current_read
-                .as_ref()
-                .unwrap()
-                .commit(&master_tables_guard.read, &dirty, runtime);
+        let read_table = current_read.as_ref().unwrap().commit(
+            &master_tables_guard.read.effective,
+            &dirty,
+            runtime,
+        );
         let _ = self
             .read_table
             .swap((Some(Owned::new(read_table)), Tag::None), Ordering::AcqRel);
 
         let current_write = self.write_table.load(Ordering::Acquire, guard);
-        let write_table =
-            current_write
-                .as_ref()
-                .unwrap()
-                .commit(&master_tables_guard.write, &dirty, runtime);
+        let write_table = current_write.as_ref().unwrap().commit(
+            &master_tables_guard.write.effective,
+            &dirty,
+            runtime,
+        );
         let _ = self
             .write_table
             .swap((Some(Owned::new(write_table)), Tag::None), Ordering::AcqRel);
@@ -87,6 +87,7 @@ impl AddressSpaceData {
                     range,
                     target,
                     permissions,
+                    layer,
                 } => {
                     assert!(
                         valid_range.contains(range.start()) && valid_range.contains(range.end()),
@@ -100,8 +101,17 @@ impl AddressSpaceData {
                         }
                         MapTarget::ImmutableMemory(bytes) => {
                             assert!(!permissions.write, "Buffers are read only");
+                            assert_eq!(
+                                bytes.len(),
+                                range.len(),
+                                "Buffers have to be the same length as the range they are being \
+                                 mapped into"
+                            );
 
-                            MasterTableEntry::ImmutableMemory(bytes)
+                            MasterTableEntry::ImmutableMemory {
+                                source_base: *range.start(),
+                                bytes,
+                            }
                         }
                         MapTarget::Mirror { destination } => {
                             assert!(
@@ -149,33 +159,41 @@ impl AddressSpaceData {
 
                     if permissions.read {
                         dirty_read.insert(range.clone());
-                        master_read.insert(range.clone(), entry.clone());
+                        master_read.insert(layer, range.clone(), entry.clone());
                     }
 
                     if permissions.write {
                         dirty_write.insert(range.clone());
-                        master_write.insert(range, entry);
+                        master_write.insert(layer, range, entry);
                     }
                 }
-                MemoryMapCommand::Unmap { range, permissions } => {
+                MemoryMapCommand::Unmap {
+                    range,
+                    permissions,
+                    layer,
+                } => {
                     if permissions.read {
-                        master_read.remove(range.clone());
+                        master_read.remove(layer, range.clone());
                         dirty_read.insert(range.clone());
                     }
 
                     if permissions.write {
-                        master_write.remove(range.clone());
+                        master_write.remove(layer, range.clone());
                         dirty_write.insert(range.clone());
                     }
                 }
             }
         }
 
-        mirror_dirtying_pass(master_read, &mut dirty_read);
-        mirror_dirtying_pass(master_write, &mut dirty_write);
+        master_read.flatten(&dirty_read);
+        master_write.flatten(&dirty_write);
+
+        mirror_dirtying_pass(&master_read.effective, &mut dirty_read);
+        mirror_dirtying_pass(&master_write.effective, &mut dirty_write);
 
         if !dirty_read.is_empty() {
-            let read_table = current_read_page_table.commit(master_read, &dirty_read, runtime);
+            let read_table =
+                current_read_page_table.commit(&master_read.effective, &dirty_read, runtime);
 
             let _ = self
                 .read_table
@@ -183,7 +201,8 @@ impl AddressSpaceData {
         };
 
         if !dirty_write.is_empty() {
-            let write_table = current_write_page_table.commit(master_write, &dirty_write, runtime);
+            let write_table =
+                current_write_page_table.commit(&master_write.effective, &dirty_write, runtime);
 
             let _ = self
                 .write_table
@@ -206,11 +225,11 @@ fn mirror_dirtying_pass(
                 destination_base,
             } = mapping_entry
             {
+                let destination_start = destination_base + (master_region.start() - source_base);
                 let destination_range =
-                    RangeInclusive::from_start_and_length(*destination_base, master_region.len());
+                    RangeInclusive::from_start_and_length(destination_start, master_region.len());
 
-                let source_range =
-                    RangeInclusive::from_start_and_length(*source_base, master_region.len());
+                let source_range = master_region.clone();
 
                 if dirty.overlaps(&destination_range) && !dirty.overlaps(&source_range) {
                     dirty.insert(source_range);

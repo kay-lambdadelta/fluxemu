@@ -5,7 +5,7 @@ use fluxemu_math::range::ContiguousRange;
 use fluxemu_runtime::{
     graphics::Submitter,
     machine::Machine,
-    memory::{AddressSpaceId, MapTarget, MemoryMapCommand, Permissions},
+    memory::{AddressSpaceId, Layer, MapTarget, MemoryMapCommand, Permissions},
     scheduler::Period,
 };
 
@@ -19,6 +19,7 @@ fn build_machine() -> (Arc<Machine>, AddressSpaceId) {
             address_space_id,
             [
                 MemoryMapCommand::Map {
+                    layer: Layer::BASE,
                     range: RangeInclusive::from_start_and_length(0, 0x1000),
                     target: MapTarget::Memory {
                         path: ram_path,
@@ -27,6 +28,7 @@ fn build_machine() -> (Arc<Machine>, AddressSpaceId) {
                     permissions: Permissions::ALL,
                 },
                 MemoryMapCommand::Map {
+                    layer: Layer::BASE,
                     range: RangeInclusive::from_start_and_length(0x1000, 0x1000),
                     target: MapTarget::ImmutableMemory(vec![0; 0x1000].into()),
                     permissions: Permissions::READ,

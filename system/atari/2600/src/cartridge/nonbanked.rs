@@ -6,7 +6,7 @@ use fluxemu_platform::Platform;
 use fluxemu_runtime::{
     component::{Component, config::ComponentConfig},
     machine::builder::ComponentBuilder,
-    memory::{AddressSpaceId, MapTarget, MemoryMapCommand, Permissions},
+    memory::{AddressSpaceId, Layer, MapTarget, MemoryMapCommand, Permissions},
 };
 
 use crate::cartridge::{CartType, get_cart_range};
@@ -47,6 +47,7 @@ impl<P: Platform> ComponentConfig<P> for NonbankedCartConfig {
                 let mappings = [
                     MemoryMapCommand::immutable_memory(*low.start(), self.rom),
                     MemoryMapCommand::Map {
+                        layer: Layer::BASE,
                         range: high,
                         permissions: Permissions::READ,
                         target: MapTarget::Mirror { destination: low },

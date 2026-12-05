@@ -8,7 +8,7 @@ use fluxemu_platform::Platform;
 use fluxemu_program::{OtherSystem, SystemId};
 use fluxemu_runtime::{
     machine::builder::{MachineBuilder, RomRequirement, SealedMachineBuilder},
-    memory::{MapTarget, MemoryMapCommand, Permissions},
+    memory::{Layer, MapTarget, MemoryMapCommand, Permissions},
     scheduler::Frequency,
 };
 use fluxemu_system::System;
@@ -110,6 +110,7 @@ impl<P: Platform> System<P> for Chip8 {
             .map_memory(
                 cpu_address_space,
                 [MemoryMapCommand::Map {
+                    layer: Layer::BASE,
                     range: 0x000..=0xfff,
                     permissions: Permissions::ALL,
                     target: MapTarget::Memory {

@@ -10,7 +10,7 @@ use fluxemu_runtime::{
     },
     machine::builder::ComponentBuilder,
     memory::{
-        Address, AddressSpaceId, MapTarget, MemoryError, MemoryErrorType, MemoryMapCommand,
+        Address, AddressSpaceId, Layer, MapTarget, MemoryError, MemoryErrorType, MemoryMapCommand,
         Permissions,
     },
     path::ComponentPath,
@@ -205,6 +205,7 @@ impl Component for Mos6532Riot {
                                 .remap(
                                     timestamp,
                                     [MemoryMapCommand::Map {
+                                        layer: Layer::BASE,
                                         range: address..=address,
                                         target: MapTarget::Component(swacnt.clone()),
                                         permissions,
@@ -233,6 +234,7 @@ impl Component for Mos6532Riot {
                                 .remap(
                                     timestamp,
                                     [MemoryMapCommand::Map {
+                                        layer: Layer::BASE,
                                         range: address..=address,
                                         target: MapTarget::Component(swbcnt.clone()),
                                         permissions,
@@ -317,6 +319,7 @@ impl<P: Platform> ComponentConfig<P> for Mos6532RiotConfig {
 
             if let Some(swcha) = &component.config.swcha {
                 mapping_commands.push(MemoryMapCommand::Map {
+                    layer: Layer::BASE,
                     range: swcha_address..=swcha_address,
                     target: MapTarget::Component(swcha.clone()),
                     permissions: Permissions::READ,
@@ -325,6 +328,7 @@ impl<P: Platform> ComponentConfig<P> for Mos6532RiotConfig {
 
             if let Some(swchb) = &component.config.swchb {
                 mapping_commands.push(MemoryMapCommand::Map {
+                    layer: Layer::BASE,
                     range: swchb_address..=swchb_address,
                     target: MapTarget::Component(swchb.clone()),
                     permissions: Permissions::READ,
@@ -381,6 +385,7 @@ impl<P: Platform> ComponentConfig<P> for Mos6532RiotConfig {
         component_builder.map_memory(
             self.assigned_address_space,
             [MemoryMapCommand::Map {
+                layer: Layer::BASE,
                 range: ram_assigned_addresses,
                 permissions: Permissions::ALL,
                 target: MapTarget::Memory {

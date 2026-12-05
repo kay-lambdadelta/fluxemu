@@ -70,13 +70,15 @@ impl PageTable {
                                 0,
                             );
                         }
-                        MasterTableEntry::ImmutableMemory(memory) => {
-                            // Validate the buffer subrange matches the range its being put into
-                            assert_eq!(memory.len(), source_range.len());
+                        MasterTableEntry::ImmutableMemory { source_base, bytes } => {
+                            let buffer_subrange = (source_range.start() - source_base)
+                                ..=(source_range.end() - source_base);
 
                             page_contents.push(PageTableEntry {
                                 range: source_range.clone().into(),
-                                target: PageTableTarget::ImmutableMemory(memory.clone()),
+                                target: PageTableTarget::ImmutableMemory(
+                                    bytes.slice(buffer_subrange),
+                                ),
                             });
                         }
                         MasterTableEntry::Memory {
@@ -199,11 +201,11 @@ impl PageTable {
                         },
                     });
                 }
-                MasterTableEntry::ImmutableMemory(memory) => {
-                    let buffer_subrange = (destination_overlap.start() - destination_range.start())
-                        ..=(destination_overlap.end() - destination_range.start());
+                MasterTableEntry::ImmutableMemory { source_base, bytes } => {
+                    let buffer_subrange = (destination_overlap.start() - source_base)
+                        ..=(destination_overlap.end() - source_base);
 
-                    let memory = memory.slice(buffer_subrange.clone());
+                    let memory = bytes.slice(buffer_subrange.clone());
 
                     assert_eq!(
                         memory.len(),
