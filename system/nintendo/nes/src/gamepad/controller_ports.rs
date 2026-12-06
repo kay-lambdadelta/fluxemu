@@ -44,7 +44,7 @@ impl Component for ControllerPorts {
             None => 0,
         };
 
-        buffer[0] = ((address >> 8) as u8 & 0b1110_0000) | data;
+        buffer[0] = (buffer[0] & 0b1110_0000) | data;
 
         Ok(())
     }
