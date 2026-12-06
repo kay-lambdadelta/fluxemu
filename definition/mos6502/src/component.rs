@@ -394,11 +394,11 @@ impl<V: Variant> Mos6502<V> {
 
             let is_read_cycle = match current_cycle.bus_mode {
                 BusMode::Read => {
-                    if let Ok(data) = address_space
-                        .read_le_value::<_, false>(self.state.bus.address as Address, timestamp)
-                    {
-                        self.state.bus.data = data;
-                    }
+                    let _ = address_space.read::<_, false>(
+                        self.state.bus.address as Address,
+                        timestamp,
+                        core::slice::from_mut(&mut self.state.bus.data),
+                    );
 
                     true
                 }
