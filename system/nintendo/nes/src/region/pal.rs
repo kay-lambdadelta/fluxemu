@@ -6,7 +6,7 @@ use nalgebra::Rotation;
 use palette::Srgb;
 
 use super::Region;
-use crate::ppu::region::composite::{CompositeParams, build_palette};
+use crate::ppu::composite::{CompositeParams, build_palette};
 
 #[derive(Debug)]
 pub struct Pal;

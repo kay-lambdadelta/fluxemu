@@ -30,19 +30,21 @@ use palette::{Srgba, named::BLACK};
 use serde::{Deserialize, Serialize};
 use strum::FromRepr;
 
-use crate::ppu::{
-    background::BackgroundState,
-    oam::{OamState, SECONDARY_OAM_SIZE, SpriteEvaluationState},
+use crate::{
+    ppu::{
+        background::BackgroundState,
+        oam::{OamState, SECONDARY_OAM_SIZE, SpriteEvaluationState},
+        state::{State, VramAddressPointerContents},
+    },
     region::Region,
-    state::{State, VramAddressPointerContents},
 };
 
 pub mod backend;
 mod background;
 mod color;
+pub(crate) mod composite;
 mod oam;
 mod pipeline;
-pub mod region;
 mod state;
 
 #[derive(Clone, Copy, Debug, FromRepr)]
@@ -71,7 +73,7 @@ const PALETTE_RAM_SIZE: usize = 0x20;
 const BACKGROUND_PALETTE_BASE_INDEX: u8 = 0x00;
 const SPRITE_PALETTE_BASE_INDEX: u8 = 0x10;
 pub const ATTRIBUTE_BASE_ADDRESS: Address = NAMETABLE_BASE_ADDRESS + 0x3c0;
-const DUMMY_SCANLINE_COUNT: u16 = 2;
+pub(crate) const DUMMY_SCANLINE_COUNT: u16 = 2;
 const VISIBLE_SCANLINE_LENGTH: u16 = 256;
 const HBLANK_LENGTH: u16 = 85;
 const TOTAL_SCANLINE_LENGTH: u16 = VISIBLE_SCANLINE_LENGTH + HBLANK_LENGTH;

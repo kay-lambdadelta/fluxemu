@@ -4,7 +4,7 @@ use core::fmt::Display;
 use fluxemu_graphics::api::GraphicsApi;
 use fluxemu_runtime::graphics::{DisplayBackend, DisplayBackendSelector, Submitter};
 
-use crate::ppu::region::Region;
+use crate::region::Region;
 
 pub mod software;
 #[cfg(feature = "webgpu")]

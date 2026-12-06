@@ -32,16 +32,15 @@ use crate::{
         controller_ports::ControllerPortsConfig, port_device::PortDevice,
         standard_controller::StandardControllerConfig,
     },
-    ppu::{
-        NAMETABLE_ADDRESSES,
-        region::{Region, ntsc::Ntsc, pal::Pal},
-    },
+    ppu::NAMETABLE_ADDRESSES,
+    region::{Region, ntsc::Ntsc, pal::Pal},
 };
 
 mod apu;
 mod cartridge;
 mod gamepad;
 mod ppu;
+mod region;
 
 #[derive(Debug, Default)]
 pub struct Nes;

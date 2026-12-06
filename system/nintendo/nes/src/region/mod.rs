@@ -9,8 +9,6 @@ pub mod dendy;
 pub mod ntsc;
 pub mod pal;
 
-pub mod composite;
-
 pub trait Region: Send + Sync + Debug + 'static {
     const VISIBLE_SCANLINES: u16;
     const VBLANK_LENGTH: u16;

@@ -19,7 +19,7 @@ use wgpu::{
     TextureDescriptor, TextureDimension,
 };
 
-use crate::ppu::{VISIBLE_SCANLINE_LENGTH, region::Region};
+use crate::{ppu::VISIBLE_SCANLINE_LENGTH, region::Region};
 
 #[derive(Debug)]
 pub struct State<R: Region> {

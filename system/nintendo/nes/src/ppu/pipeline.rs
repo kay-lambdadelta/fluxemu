@@ -6,13 +6,15 @@ use fluxemu_runtime::{
 };
 use nalgebra::Point2;
 
-use crate::ppu::{
-    ATTRIBUTE_BASE_ADDRESS, BACKGROUND_PALETTE_BASE_INDEX, NAMETABLE_BASE_ADDRESS, Ppu,
-    SPRITE_PALETTE_BASE_INDEX, TOTAL_SCANLINE_LENGTH,
-    color::PpuColorIndex,
-    oam::{CurrentlyRenderingSprite, OamSprite, SECONDARY_OAM_SIZE, SpriteEvaluationState},
+use crate::{
+    ppu::{
+        ATTRIBUTE_BASE_ADDRESS, BACKGROUND_PALETTE_BASE_INDEX, NAMETABLE_BASE_ADDRESS, Ppu,
+        SPRITE_PALETTE_BASE_INDEX, TOTAL_SCANLINE_LENGTH,
+        color::PpuColorIndex,
+        oam::{CurrentlyRenderingSprite, OamSprite, SECONDARY_OAM_SIZE, SpriteEvaluationState},
+        state::VramAddressPointerContents,
+    },
     region::Region,
-    state::VramAddressPointerContents,
 };
 
 impl<R: Region, G: GraphicsApi> Ppu<R, G> {
