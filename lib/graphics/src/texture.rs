@@ -19,6 +19,10 @@ pub type RefMutTexture<'a, T> = Texture<&'a mut [T]>;
 pub type CowTexture<'a, T> = Texture<Cow<'a, [T]>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    try_from = "RawTexture<STORAGE>",
+    bound(deserialize = "STORAGE: Deserialize<'de>")
+)]
 pub struct Texture<STORAGE: Storage> {
     // Subview within the storage's absolute coordinates this texture represents
     view: Rectangle<usize>,
@@ -26,6 +30,43 @@ pub struct Texture<STORAGE: Storage> {
     storage_size: Vector2<usize>,
     // The storage backing this texture
     storage: STORAGE,
+}
+
+#[derive(Deserialize)]
+#[serde(rename = "Texture")]
+struct RawTexture<STORAGE> {
+    view: Rectangle<usize>,
+    storage_size: Vector2<usize>,
+    storage: STORAGE,
+}
+
+impl<STORAGE: Storage> TryFrom<RawTexture<STORAGE>> for Texture<STORAGE> {
+    type Error = &'static str;
+
+    fn try_from(raw: RawTexture<STORAGE>) -> Result<Self, Self::Error> {
+        let expected_len = raw
+            .storage_size
+            .x
+            .checked_mul(raw.storage_size.y)
+            .ok_or("texture storage_size overflows usize")?;
+
+        if raw.storage.len() != expected_len {
+            return Err("texture storage length does not match storage_size");
+        }
+
+        if !raw.view.is_valid()
+            || raw.view.max.x > raw.storage_size.x
+            || raw.view.max.y > raw.storage_size.y
+        {
+            return Err("texture view is out of bounds for storage_size");
+        }
+
+        Ok(Self {
+            view: raw.view,
+            storage_size: raw.storage_size,
+            storage: raw.storage,
+        })
+    }
 }
 
 impl<STORAGE: Storage> Texture<STORAGE> {
@@ -70,9 +111,13 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     /// Create a new [`Texture`] by wrapping existing storage
     #[inline]
     pub fn from_storage(width: usize, height: usize, storage: STORAGE) -> Self {
+        let expected_len = width
+            .checked_mul(height)
+            .expect("Texture dimensions overflow");
+
         assert_eq!(
             storage.len(),
-            width * height,
+            expected_len,
             "Length of passed in storage does not agree with dimensions"
         );
 
@@ -632,6 +677,13 @@ impl<T> OwnedTexture<T> {
     where
         T: NoUninit + AnyBitPattern,
     {
+        const {
+            assert!(
+                size_of::<T>() == size_of::<T2>(),
+                "Cannot cast OwnedTexture between pixel types of different sizes"
+            );
+        }
+
         Texture {
             storage_size: self.storage_size,
             view: self.view,
