@@ -2466,11 +2466,15 @@ dependencies = [
 name = "fluxemu-system-nintendo-gameboy"
 version = "0.0.1"
 dependencies = [
+ "bytes",
  "fluxemu-definition-intel8080",
+ "fluxemu-macros",
+ "fluxemu-math",
  "fluxemu-platform",
  "fluxemu-program",
  "fluxemu-runtime",
  "fluxemu-system",
+ "serde",
  "wgpu",
 ]
 

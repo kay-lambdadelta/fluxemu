@@ -7,11 +7,15 @@ repository = { workspace = true }
 license = { workspace = true }
 
 [dependencies]
+bytes = { workspace = true }
 fluxemu-definition-intel8080 = { workspace = true }
+fluxemu-macros = { workspace = true }
+fluxemu-math = { workspace = true }
 fluxemu-platform = { workspace = true }
 fluxemu-program = { workspace = true }
 fluxemu-runtime = { workspace = true }
 fluxemu-system = { workspace = true }
+serde = { workspace = true }
 wgpu = { workspace = true, optional = true }
 
 [features]

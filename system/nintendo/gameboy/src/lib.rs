@@ -5,6 +5,8 @@ use fluxemu_program::{NintendoSystem, SystemId};
 use fluxemu_runtime::machine::builder::{MachineBuilder, SealedMachineBuilder};
 use fluxemu_system::System;
 
+mod boot;
+
 #[derive(Debug, Default)]
 pub struct Gameboy;
 
