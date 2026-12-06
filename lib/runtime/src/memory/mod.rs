@@ -281,7 +281,6 @@ impl Eq for MasterTableEntry {}
 #[derive(Debug)]
 pub(crate) struct AddressSpaceData {
     width_mask: Address,
-    address_space_width: u8,
     id: AddressSpaceId,
     read_table: AtomicOwned<PageTable>,
     write_table: AtomicOwned<PageTable>,
@@ -302,7 +301,6 @@ impl AddressSpaceData {
         Self {
             id,
             width_mask,
-            address_space_width: width,
             read_table: AtomicOwned::new(PageTable::new(width)),
             write_table: AtomicOwned::new(PageTable::new(width)),
             master: Mutex::default(),

@@ -29,9 +29,8 @@ impl AddressSpaceData {
         let mut master_tables_guard = self.master.lock().unwrap();
         *master_tables_guard = baseline;
 
-        let max = 2usize.pow(u32::from(self.address_space_width)) - 1;
         let mut dirty = RangeInclusiveSet::new();
-        dirty.insert(0..=max);
+        dirty.insert(0..=self.width_mask);
 
         let current_read = self.read_table.load(Ordering::Acquire, guard);
         let read_table = current_read.as_ref().unwrap().commit(
@@ -62,7 +61,7 @@ impl AddressSpaceData {
         runtime: &RuntimeHandle,
         commands: impl IntoIterator<Item = MemoryMapCommand>,
     ) {
-        let max = 2usize.pow(u32::from(self.address_space_width)) - 1;
+        let max = self.width_mask;
         let valid_range = 0..=max;
 
         let mut dirty_read = RangeInclusiveSet::new();
@@ -231,7 +230,8 @@ fn mirror_dirtying_pass(
 
                 let source_range = master_region.clone();
 
-                if dirty.overlaps(&destination_range) && !dirty.overlaps(&source_range) {
+                if dirty.overlaps(&destination_range) && dirty.gaps(&source_range).next().is_some()
+                {
                     dirty.insert(source_range);
                     changed = true;
                 }

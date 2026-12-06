@@ -465,7 +465,10 @@ fn visit_page_entries<BUFFER: SplitableBuffer>(
             target,
         } in page.iter()
         {
-            if entry_assigned_range.last < access_range.start {
+            let consumed = access_range.len() - remaining.len();
+            let next_address = access_range.start + consumed;
+
+            if entry_assigned_range.last < next_address {
                 continue;
             }
 
@@ -477,11 +480,10 @@ fn visit_page_entries<BUFFER: SplitableBuffer>(
             let buffer_range = (entry_access_range.start - access_range.start)
                 ..=(entry_access_range.last - access_range.start);
 
-            let consumed = access_range.len() - remaining.len();
             let gap = buffer_range.start() - consumed;
             if gap > 0 {
                 return Err(form_error(RangeInclusive::from_start_and_length(
-                    access_range.start + consumed,
+                    next_address,
                     gap,
                 )));
             }
