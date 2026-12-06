@@ -19,7 +19,7 @@ pub struct Nearest<S: SampleFormat, const CHANNELS: usize, F: Float + SampleForm
 
 impl<S: SampleFormat, const CHANNELS: usize, F: Float + SampleFormat> Nearest<S, CHANNELS, F> {
     pub fn new(source_rate: f32, target_rate: f32) -> Self {
-        let step = F::from_f32(source_rate / target_rate).unwrap();
+        let step = F::from(source_rate / target_rate).unwrap();
 
         Self {
             step,
@@ -108,7 +108,7 @@ impl<
             return None;
         }
 
-        let nearest_sample = if self.state.phase < F::from_f32(0.5).unwrap() {
+        let nearest_sample = if self.state.phase < F::from(0.5).unwrap() {
             self.state.held_samples[0]
         } else {
             self.state.held_samples[1]

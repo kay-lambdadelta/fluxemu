@@ -21,12 +21,16 @@ fluxemu-system = { workspace = true }
 futures = { workspace = true }
 image = { workspace = true, features = ["webp"] }
 indexmap = { workspace = true }
-naga = { workspace = true, optional = true, features = [
-  "glsl-in",
-  "glsl-out",
-  "wgsl-in",
-  "wgsl-out",
-] }
+naga = {
+  workspace = true,
+  features = [
+    "glsl-in",
+    "glsl-out",
+    "wgsl-in",
+    "wgsl-out",
+  ],
+  optional = true
+}
 nalgebra = { workspace = true }
 palette = { workspace = true }
 rand = { workspace = true }
@@ -35,6 +39,7 @@ ron = { workspace = true }
 rust-i18n = { workspace = true }
 rust-i18n-macro = { workspace = true }
 rust-i18n-support = { workspace = true }
+rustc-hash = { workspace = true }
 scc = { workspace = true, optional = true }
 serde = { workspace = true }
 strum = { workspace = true }

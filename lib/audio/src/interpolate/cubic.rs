@@ -20,7 +20,7 @@ pub struct Cubic<S: SampleFormat, const CHANNELS: usize, F: Float + SampleFormat
 
 impl<S: SampleFormat, const CHANNELS: usize, F: Float + SampleFormat> Cubic<S, CHANNELS, F> {
     pub fn new(source_rate: f32, target_rate: f32) -> Self {
-        let step = F::from_f32(source_rate / target_rate).unwrap();
+        let step = F::from(source_rate / target_rate).unwrap();
 
         Self {
             step,

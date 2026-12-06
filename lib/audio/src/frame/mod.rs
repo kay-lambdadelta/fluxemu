@@ -1,5 +1,3 @@
-use core::cmp::Ordering;
-
 use nalgebra::SVector;
 use num::Float;
 
@@ -54,32 +52,13 @@ impl<S: SampleFormat, const CHANNELS: usize, SourceIterator: Iterator<Item = SVe
     }
 
     fn remix<const CHANNELS2: usize>(self) -> impl FrameIterator<S, CHANNELS2> {
-        self.map(move |frame| {
-            let mut new_frame = SVector::<S, CHANNELS2>::from_element(S::equilibrium());
+        self.map(|frame| {
+            SVector::<S, CHANNELS2>::from_fn(|index, _| {
+                let start = (index * CHANNELS) / CHANNELS2;
+                let end = (((index + 1) * CHANNELS) / CHANNELS2).max(start + 1);
 
-            match CHANNELS.cmp(&CHANNELS2) {
-                Ordering::Less => {
-                    for i in 0..CHANNELS2 {
-                        new_frame[i] = frame[i % CHANNELS];
-                    }
-                }
-                Ordering::Equal => {
-                    for i in 0..CHANNELS2 {
-                        new_frame[i] = frame[i];
-                    }
-                }
-                Ordering::Greater => {
-                    for i in 0..CHANNELS2 {
-                        let mut sum = S::zero();
-                        for j in 0..CHANNELS / CHANNELS2 {
-                            sum += frame[i * (CHANNELS / CHANNELS2) + j];
-                        }
-                        new_frame[i] = sum / S::from_usize(CHANNELS / CHANNELS2).unwrap();
-                    }
-                }
-            }
-
-            new_frame
+                S::average(frame.as_slice()[start..end].iter().copied())
+            })
         })
     }
 
