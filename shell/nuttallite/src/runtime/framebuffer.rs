@@ -3,10 +3,13 @@ use std::{
     io,
     mem::{self, MaybeUninit},
     os::fd::AsRawFd,
-    ptr, slice,
+    ptr::{self, NonNull},
 };
 
-use fluxemu_graphics::{rgb565::Rgb565Order, texture::RefMutTexture};
+use fluxemu_graphics::{
+    rgb565::Rgb565Order,
+    texture::{RefMutTexture, RefTexture},
+};
 use nalgebra::Vector2;
 use palette::cast::Packed;
 use thiserror::Error;
@@ -28,10 +31,27 @@ pub enum FramebufferError {
     UnsupportedFormat(u8),
     #[error("Unsupported framebuffer stride of {0} bytes")]
     UnsupportedStride(u16),
+    #[error(
+        "Invalid framebuffer geometry ({width}x{height}, stride {stride} pixels, buffer {fblen} \
+         bytes)"
+    )]
+    InvalidGeometry {
+        width: usize,
+        height: usize,
+        stride: usize,
+        fblen: usize,
+    },
+    #[error("Framebuffer mapping is not aligned for pixel access")]
+    UnalignedMapping,
 }
 
 pub struct Framebuffer {
-    pages: Vec<RefMutTexture<'static, Pixel>>,
+    // Aligned mmap backing `plane_info.fblen` bytes, spanning `page_count * page_length` pixels
+    mapping: NonNull<[Pixel]>,
+    dimensions: Vector2<usize>,
+    stride: usize,
+    page_length: usize,
+    page_count: usize,
     back_page: usize,
     file: File,
     area: sys::fb_area_s,
@@ -67,10 +87,44 @@ impl Framebuffer {
         let dimensions = Vector2::new(video_info.xres as usize, video_info.yres as usize);
         let stride = usize::from(plane_info.stride) / size_of::<Pixel>();
 
-        let page_length = stride * dimensions.y;
-        let page_count = (plane_info.yres_virtual as usize / dimensions.y)
-            .min(plane_info.fblen / (page_length * size_of::<Pixel>()))
-            .max(1);
+        if dimensions.min() == 0 || stride < dimensions.x {
+            return Err(FramebufferError::InvalidGeometry {
+                width: dimensions.x,
+                height: dimensions.y,
+                stride,
+                fblen: plane_info.fblen,
+            });
+        }
+
+        let Some(page_length) = stride.checked_mul(dimensions.y) else {
+            return Err(FramebufferError::InvalidGeometry {
+                width: dimensions.x,
+                height: dimensions.y,
+                stride,
+                fblen: plane_info.fblen,
+            });
+        };
+
+        let Some(page_bytes) = page_length.checked_mul(size_of::<Pixel>()) else {
+            return Err(FramebufferError::InvalidGeometry {
+                width: dimensions.x,
+                height: dimensions.y,
+                stride,
+                fblen: plane_info.fblen,
+            });
+        };
+
+        let page_count =
+            (plane_info.yres_virtual as usize / dimensions.y).min(plane_info.fblen / page_bytes);
+
+        if page_count == 0 {
+            return Err(FramebufferError::InvalidGeometry {
+                width: dimensions.x,
+                height: dimensions.y,
+                stride,
+                fblen: plane_info.fblen,
+            });
+        }
 
         // FIXME: Replace the memory mapping code with `memmap2` when it is possible to compile it for NuttX
         let mapping = unsafe {
@@ -88,22 +142,24 @@ impl Framebuffer {
             return Err(io::Error::last_os_error().into());
         }
 
-        let mapping = mapping.cast::<Pixel>();
+        let Some(mapping) = NonNull::new(mapping.cast::<Pixel>()) else {
+            // SAFETY: mapping was returned by `mmap` with length `plane_info.fblen`
+            unsafe { libc::munmap(mapping, plane_info.fblen) };
+            return Err(FramebufferError::UnalignedMapping);
+        };
 
-        assert!(mapping.is_aligned());
-
-        let pixels = unsafe { slice::from_raw_parts_mut(mapping, page_length * page_count) };
-
-        let pages = pixels
-            .chunks_exact_mut(page_length)
-            .map(|page| {
-                RefMutTexture::from_storage(stride, dimensions.y, page)
-                    .view_owned(..dimensions.x, ..)
-            })
-            .collect();
+        if !mapping.as_ptr().is_aligned() {
+            // SAFETY: mapping was returned by `mmap` with length `plane_info.fblen`
+            unsafe { libc::munmap(mapping.as_ptr().cast(), plane_info.fblen) };
+            return Err(FramebufferError::UnalignedMapping);
+        }
 
         Ok(Self {
-            pages,
+            mapping: NonNull::slice_from_raw_parts(mapping, page_count * page_length),
+            dimensions,
+            stride,
+            page_length,
+            page_count,
             back_page: page_count - 1,
             file,
             area: sys::fb_area_s {
@@ -116,18 +172,27 @@ impl Framebuffer {
         })
     }
 
-    pub fn back_page(&mut self) -> &mut RefMutTexture<'static, Pixel> {
-        &mut self.pages[self.back_page]
+    pub fn back_page(&mut self) -> RefMutTexture<'_, Pixel> {
+        let start = self.back_page * self.page_length;
+        // SAFETY: `self.mapping` is valid for the lifetime of `self` and uniquely borrowed via `&mut self`
+        let page = &mut unsafe { self.mapping.as_mut() }[start..start + self.page_length];
+
+        RefMutTexture::from_storage(self.stride, self.dimensions.y, page)
+            .view_owned(..self.dimensions.x, ..)
     }
 
-    pub fn front_page(&self) -> &RefMutTexture<'static, Pixel> {
-        let page_count = self.pages.len();
+    pub fn front_page(&self) -> RefTexture<'_, Pixel> {
+        let front_index = (self.back_page + self.page_count - 1) % self.page_count;
+        let start = front_index * self.page_length;
+        // SAFETY: `self.mapping` is valid for the lifetime of `self`
+        let page = &unsafe { self.mapping.as_ref() }[start..start + self.page_length];
 
-        &self.pages[(self.back_page + page_count - 1) % page_count]
+        RefTexture::from_storage(self.stride, self.dimensions.y, page)
+            .view_owned(..self.dimensions.x, ..)
     }
 
     pub fn wait_for_back_page(&self) -> Result<(), io::Error> {
-        if self.pages.len() == 1 {
+        if self.page_count == 1 {
             return Ok(());
         }
 
@@ -149,7 +214,7 @@ impl Framebuffer {
     }
 
     pub fn present(&mut self) -> Result<(), io::Error> {
-        if self.pages.len() == 1 {
+        if self.page_count == 1 {
             return self.update();
         }
 
@@ -167,7 +232,7 @@ impl Framebuffer {
             return Err(io::Error::last_os_error());
         }
 
-        self.back_page = (self.back_page + 1) % self.pages.len();
+        self.back_page = (self.back_page + 1) % self.page_count;
 
         Ok(())
     }
@@ -195,9 +260,8 @@ impl Framebuffer {
 
 impl Drop for Framebuffer {
     fn drop(&mut self) {
-        let mapping = self.pages[0].storage_mut().as_mut_ptr();
-
-        unsafe { libc::munmap(mapping.cast(), self.plane_info.fblen) };
+        // SAFETY: `mapping` was returned by `mmap` with length `self.plane_info.fblen` and is unmapped once here
+        unsafe { libc::munmap(self.mapping.cast().as_ptr(), self.plane_info.fblen) };
     }
 }
 
