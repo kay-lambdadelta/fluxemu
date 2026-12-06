@@ -4,6 +4,7 @@ use std::{
     cell::UnsafeCell,
     collections::HashMap,
     fmt::Debug,
+    ops::{Deref, DerefMut},
     sync::{Arc, Condvar, Mutex},
 };
 
@@ -162,25 +163,10 @@ impl<'a> ComponentRegistry<'a> {
     ) -> T {
         self.synchronize_component(id, target_timestamp);
 
-        let mut data = {
-            let store = unsafe { &mut *self.local_data().get() };
-
-            store
-                .get_slot(id)
-                .as_mut()
-                .unwrap()
-                .data
-                .take()
-                .expect("Component is reentrant on itself")
-        };
-
+        let mut data = self.take_component_data(id);
         let _guard = DispatchGuard::enter(id, target_timestamp);
 
-        let item = callback(data.component.as_mut());
-
-        self.return_data(id, data);
-
-        item
+        callback(data.component.as_mut())
     }
 
     /// Advance a component to the timestamp, unless this thread is already running it further up the call stack
@@ -241,7 +227,7 @@ impl<'a> ComponentRegistry<'a> {
 
     fn synchronize_component(&self, id: ComponentId, target_timestamp: Period) {
         loop {
-            let (mut data, path) = {
+            let (data, path) = {
                 let store = unsafe { &mut *self.local_data().get() };
                 let handle = self.fetch_or_acquire_component(id, store);
 
@@ -251,16 +237,21 @@ impl<'a> ComponentRegistry<'a> {
                 )
             };
 
-            if data.tasks.is_empty() {
-                self.return_data(id, data);
+            let mut data = ComponentDataGuard {
+                registry: self,
+                id,
+                data: Some(data),
+            };
 
+            if data.tasks.is_empty() {
                 return;
             }
 
             let mut earliest_hazard = Period::MAX;
             let mut any_incomplete = false;
 
-            for (name, entry) in &mut data.tasks {
+            let data_mut = &mut *data;
+            for (name, entry) in &mut data_mut.tasks {
                 // Attempt to allocate time for the task
                 if acts_before(
                     entry.current_timestamp,
@@ -277,7 +268,7 @@ impl<'a> ComponentRegistry<'a> {
                     };
 
                     // Run task
-                    entry.task.run(data.component.as_mut(), &mut context);
+                    entry.task.run(data_mut.component.as_mut(), &mut context);
                     drop(guard);
 
                     // Ensure the requested time allocation was not meaningless
@@ -324,7 +315,7 @@ impl<'a> ComponentRegistry<'a> {
                 }
             }
 
-            self.return_data(id, data);
+            drop(data);
 
             if !any_incomplete {
                 break;
@@ -335,6 +326,24 @@ impl<'a> ComponentRegistry<'a> {
                 .scheduler
                 .queue
                 .handle_deadlines_until(earliest_hazard, *self);
+        }
+    }
+
+    #[inline]
+    fn take_component_data(&self, id: ComponentId) -> ComponentDataGuard<'a, '_> {
+        let data = {
+            let store = unsafe { &mut *self.local_data().get() };
+
+            self.fetch_or_acquire_component(id, store)
+                .data
+                .take()
+                .expect("Component is reentrant on itself")
+        };
+
+        ComponentDataGuard {
+            registry: self,
+            id,
+            data: Some(data),
         }
     }
 
@@ -467,13 +476,7 @@ impl<'a> ComponentRegistry<'a> {
         output: &mut Vec<u8>,
     ) -> Result<(), SnapshotError> {
         let (id, codec) = self.lookup(path)?;
-
-        let store = unsafe { &mut *self.local_data().get() };
-        let data = self
-            .fetch_or_acquire_component(id, store)
-            .data
-            .as_ref()
-            .expect("Component is reentrant on itself");
+        let data = self.take_component_data(id);
 
         let mut tasks: Vec<_> = data
             .tasks
@@ -519,13 +522,7 @@ impl<'a> ComponentRegistry<'a> {
         output: &mut Vec<u8>,
     ) -> Result<(), SnapshotError> {
         let (id, codec) = self.lookup(path)?;
-
-        let store = unsafe { &mut *self.local_data().get() };
-        let data = self
-            .fetch_or_acquire_component(id, store)
-            .data
-            .as_ref()
-            .expect("Component is reentrant on itself");
+        let data = self.take_component_data(id);
 
         let tasks: [(&str, TaskTiming); 0] = [];
         rmp_serde::encode::write(output, &(codec.save_version, tasks))?;
@@ -540,13 +537,7 @@ impl<'a> ComponentRegistry<'a> {
     ) -> Result<(), SnapshotError> {
         let (id, codec) = self.lookup(path)?;
         let (record, section) = ComponentRecord::parse(record)?;
-
-        let store = unsafe { &mut *self.local_data().get() };
-        let data = self
-            .fetch_or_acquire_component(id, store)
-            .data
-            .as_mut()
-            .expect("Component is reentrant on itself");
+        let mut data = self.take_component_data(id);
 
         (codec.load_save)(data.component.as_mut(), record.section_version, section)
     }
@@ -594,13 +585,7 @@ impl<'a> ComponentRegistry<'a> {
     ) -> Result<(), SnapshotError> {
         let (id, codec) = self.lookup(path)?;
         let (record, section) = ComponentRecord::parse(record)?;
-
-        let store = unsafe { &mut *self.local_data().get() };
-        let data = self
-            .fetch_or_acquire_component(id, store)
-            .data
-            .as_mut()
-            .expect("Component is reentrant on itself");
+        let mut data = self.take_component_data(id);
 
         (codec.load_snapshot)(data.component.as_mut(), record.section_version, section)?;
 
@@ -677,5 +662,36 @@ impl LocalComponentRegistryData {
             .iter_mut()
             .enumerate()
             .map(|(id, component_handle)| (ComponentId(id as u16), component_handle))
+    }
+}
+
+struct ComponentDataGuard<'a, 'b> {
+    registry: &'b ComponentRegistry<'a>,
+    id: ComponentId,
+    data: Option<MutableData>,
+}
+
+impl Deref for ComponentDataGuard<'_, '_> {
+    type Target = MutableData;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.data.as_ref().unwrap()
+    }
+}
+
+impl DerefMut for ComponentDataGuard<'_, '_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.data.as_mut().unwrap()
+    }
+}
+
+impl Drop for ComponentDataGuard<'_, '_> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(data) = self.data.take() {
+            self.registry.return_data(self.id, data);
+        }
     }
 }
