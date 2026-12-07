@@ -1,5 +1,6 @@
 use core::{f32::consts::TAU, ops::Range};
 
+use fluxemu_definition_mos6502::Phi2DutyCycle;
 use fluxemu_math::color::YIQ_TO_RGB_NTSC_1953;
 use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use nalgebra::{Rotation, SMatrix};
@@ -15,6 +16,7 @@ impl Region for Ntsc {
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = 12;
     const DISPLAYED_SCANLINES: Range<u16> = 8..232;
+    const M2_DUTY_CYCLE: Phi2DutyCycle = Phi2DutyCycle::new(15, 24);
     const PPU_CLOCK_DIVISOR: u8 = 4;
     const SKIPS_DOT_ON_ODD_FRAME: bool = true;
     const VBLANK_LENGTH: u16 = 20;

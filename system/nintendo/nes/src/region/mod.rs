@@ -1,5 +1,6 @@
 use core::{fmt::Debug, ops::Range};
 
+use fluxemu_definition_mos6502::Phi2DutyCycle;
 use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use palette::Srgb;
 
@@ -19,6 +20,7 @@ pub trait Region: Send + Sync + Debug + 'static {
     const SKIPS_DOT_ON_ODD_FRAME: bool;
     const PPU_CLOCK_DIVISOR: u8;
     const CPU_CLOCK_DIVISOR: u8;
+    const M2_DUTY_CYCLE: Phi2DutyCycle;
     const DISPLAYED_SCANLINES: Range<u16>;
 
     fn master_period() -> Period;

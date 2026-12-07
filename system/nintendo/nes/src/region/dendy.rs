@@ -1,5 +1,6 @@
 use core::ops::Range;
 
+use fluxemu_definition_mos6502::Phi2DutyCycle;
 use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use palette::Srgb;
 
@@ -12,6 +13,7 @@ impl Region for Dendy {
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = todo!();
     const DISPLAYED_SCANLINES: Range<u16> = todo!();
+    const M2_DUTY_CYCLE: Phi2DutyCycle = todo!();
     const PPU_CLOCK_DIVISOR: u8 = todo!();
     const SKIPS_DOT_ON_ODD_FRAME: bool = true;
     const VBLANK_LENGTH: u16 = 0;

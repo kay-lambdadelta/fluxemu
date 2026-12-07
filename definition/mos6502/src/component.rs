@@ -60,9 +60,38 @@ impl<V: Variant> Component for Mos6502<V> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Phi2DutyCycle {
+    high: u8,
+    cycle: u8,
+}
+
+impl Phi2DutyCycle {
+    pub const fn new(high: u8, cycle: u8) -> Self {
+        assert!(cycle > 0 && high <= cycle, "Invalid phi2 duty cycle");
+
+        Self { high, cycle }
+    }
+
+    pub const fn high(self) -> u8 {
+        self.high
+    }
+
+    pub const fn cycle(self) -> u8 {
+        self.cycle
+    }
+}
+
+impl Default for Phi2DutyCycle {
+    fn default() -> Self {
+        Self::new(1, 2)
+    }
+}
+
 #[derive(Debug)]
 pub struct Config<V: Variant> {
     period: Period,
+    phi2_duty_cycle: Phi2DutyCycle,
     assigned_address_space: AddressSpaceId,
     _phantom: PhantomData<V>,
 }
@@ -71,9 +100,15 @@ impl<V: Variant> Config<V> {
     pub fn new(period: Period, assigned_address_space: AddressSpaceId) -> Self {
         Self {
             period,
+            phi2_duty_cycle: Phi2DutyCycle::default(),
             assigned_address_space,
             _phantom: PhantomData,
         }
+    }
+
+    pub fn with_phi2_duty_cycle(mut self, phi2_duty_cycle: Phi2DutyCycle) -> Self {
+        self.phi2_duty_cycle = phi2_duty_cycle;
+        self
     }
 }
 
@@ -330,7 +365,10 @@ impl<V: Variant> Mos6502<V> {
             .unwrap();
 
         for quantum in quanta_allocator {
-            let timestamp = quantum.midpoint();
+            let Phi2DutyCycle { high, cycle } = self.config.phi2_duty_cycle;
+            let timestamp =
+                quantum.start() + quantum.period() * u128::from(cycle - high) / u128::from(cycle);
+            let latch_timestamp = quantum.end();
 
             if self.state.cycle_queue.is_empty() {
                 self.state
@@ -394,9 +432,10 @@ impl<V: Variant> Mos6502<V> {
 
             let is_read_cycle = match current_cycle.bus_mode {
                 BusMode::Read => {
-                    let _ = address_space.read::<_, false>(
+                    let _ = address_space.read_latched::<_, false>(
                         self.state.bus.address as Address,
                         timestamp,
+                        latch_timestamp,
                         core::slice::from_mut(&mut self.state.bus.data),
                     );
 

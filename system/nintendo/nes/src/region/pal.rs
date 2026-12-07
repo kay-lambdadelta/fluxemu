@@ -1,5 +1,6 @@
 use core::{f32::consts::TAU, ops::Range};
 
+use fluxemu_definition_mos6502::Phi2DutyCycle;
 use fluxemu_math::color::YUV_TO_RGB_SDTV_WITH_BT470;
 use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use nalgebra::Rotation;
@@ -15,6 +16,7 @@ impl Region for Pal {
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = 16;
     const DISPLAYED_SCANLINES: Range<u16> = 0..240;
+    const M2_DUTY_CYCLE: Phi2DutyCycle = Phi2DutyCycle::new(19, 32);
     const PPU_CLOCK_DIVISOR: u8 = 5;
     const SKIPS_DOT_ON_ODD_FRAME: bool = false;
     const VBLANK_LENGTH: u16 = 70;

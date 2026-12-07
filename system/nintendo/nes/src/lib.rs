@@ -255,7 +255,8 @@ impl<P: Platform> System<P> for Nes {
                     fluxemu_definition_mos6502::Config::<Ricoh2A0x>::new(
                         Ntsc::processor_period(),
                         cpu_address_space,
-                    ),
+                    )
+                    .with_phi2_duty_cycle(Ntsc::M2_DUTY_CYCLE),
                 )?;
 
                 let (machine_builder, _) = machine_builder.component(
@@ -279,7 +280,8 @@ impl<P: Platform> System<P> for Nes {
                     fluxemu_definition_mos6502::Config::<Ricoh2A0x>::new(
                         Pal::processor_period(),
                         cpu_address_space,
-                    ),
+                    )
+                    .with_phi2_duty_cycle(Pal::M2_DUTY_CYCLE),
                 )?;
 
                 let (machine_builder, _) = machine_builder.component(
