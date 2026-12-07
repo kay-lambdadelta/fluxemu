@@ -328,7 +328,7 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
                             let timestamp = runtime.current_timestamp();
                             let vblank_timestamp = self.state.next_vblank_timestamp;
 
-                            if timestamp < vblank_timestamp
+                            if timestamp <= vblank_timestamp
                                 && vblank_timestamp - timestamp <= self.period
                             {
                                 self.state.suppress_vblank = true;
