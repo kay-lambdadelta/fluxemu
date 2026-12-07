@@ -6,7 +6,7 @@ use num::traits::{FromBytes, ToBytes, ops::bytes::NumBytes};
 use super::AddressSpace;
 use crate::{
     RuntimeHandle,
-    component::ComponentId,
+    component::{ComponentId, Interaction, ReadPhase},
     memory::{
         Address, AddressSpaceId, MemoryError, MemoryErrorType, PAGE_SIZE, PageTable,
         PageTableEntry, PageTableTarget,
@@ -29,6 +29,27 @@ impl AddressSpace<'_> {
         current_timestamp: Period,
         buffer: &mut B,
     ) -> Result<(), MemoryError> {
+        self.read_latched::<B, AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            current_timestamp,
+            buffer,
+        )
+    }
+
+    #[inline]
+    pub fn read_latched<B: NumBytes + ?Sized, const AVOID_SIDE_EFFECTS: bool>(
+        &mut self,
+        address: Address,
+        current_timestamp: Period,
+        latch_timestamp: Period,
+        buffer: &mut B,
+    ) -> Result<(), MemoryError> {
+        let latch_timestamp = if AVOID_SIDE_EFFECTS {
+            current_timestamp
+        } else {
+            latch_timestamp
+        };
         let page_table = self.data.get_read_table(&self.guard);
 
         for Chunk {
@@ -75,6 +96,7 @@ impl AddressSpace<'_> {
                             virtual_memory_read::<AVOID_SIDE_EFFECTS>(
                                 *id,
                                 current_timestamp,
+                                latch_timestamp,
                                 destination,
                                 self.data.id,
                                 self.runtime,
@@ -518,19 +540,46 @@ fn visit_page_entries<BUFFER: SplitableBuffer>(
 fn virtual_memory_read<const AVOID_SIDE_EFFECTS: bool>(
     id: ComponentId,
     timestamp: Period,
+    latch_timestamp: Period,
     destination: usize,
     address_space_id: AddressSpaceId,
     runtime: &RuntimeHandle,
     buffer: &mut [u8],
 ) -> Result<(), MemoryError> {
+    let can_settle = latch_timestamp > timestamp;
+
     runtime
         .component_registry()
-        .interact_dyn(
+        .interact_window_dyn(
             id,
             timestamp,
+            latch_timestamp,
             #[inline]
-            |component| {
-                component.memory_read(destination, address_space_id, AVOID_SIDE_EFFECTS, buffer)
+            |component| match component.memory_read_window(
+                destination,
+                address_space_id,
+                AVOID_SIDE_EFFECTS,
+                ReadPhase::Assert,
+                buffer,
+            ) {
+                Ok(Interaction::Settle(())) if can_settle => Interaction::Settle(buffer),
+                Ok(_) => Interaction::Complete(Ok(())),
+                Err(err) => Interaction::Complete(Err(err)),
+            },
+            #[inline]
+            |component, buffer| {
+                component
+                    .memory_read_window(
+                        destination,
+                        address_space_id,
+                        AVOID_SIDE_EFFECTS,
+                        ReadPhase::Latch,
+                        buffer,
+                    )
+                    .map(
+                        #[inline]
+                        |_| (),
+                    )
             },
         )
         .unwrap()

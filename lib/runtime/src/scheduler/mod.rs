@@ -3,7 +3,7 @@ use std::{fmt::Debug, sync::Mutex};
 use fixed::{FixedU128, types::extra::U64};
 
 use crate::{
-    DispatchGuard, RuntimeHandle,
+    ComponentPath, DispatchGuard, RuntimeHandle,
     component::ComponentRegistry,
     scheduler::queue::{Generation, PreemptionSignal, Queue},
 };
@@ -53,6 +53,7 @@ pub struct Context<'a> {
     pub(crate) target_timestamp: Period,
     pub(crate) current_timestamp: &'a mut Period,
     pub(crate) required_next_allocation: &'a mut Period,
+    pub(crate) isolated: Option<&'a ComponentPath>,
 }
 
 impl<'a> Context<'a> {
@@ -211,8 +212,15 @@ impl QuantaAllocator<'_, '_> {
 fn rebudget(context: &Context<'_>, budget: u32, current_timestamp: Period, period: Period) -> u32 {
     let mut stop_time = context.target_timestamp;
 
+    let queue = &context.runtime.machine().scheduler.queue;
+
     // If an event exists, allow it to cut our budget short
-    if let Some(next_event) = context.runtime.machine().scheduler.queue.next_deadline() {
+    let next_event = match context.isolated {
+        Some(path) => queue.next_event_deadline_for(path),
+        None => queue.next_deadline(),
+    };
+
+    if let Some(next_event) = next_event {
         stop_time = stop_time.min(next_event);
     }
 

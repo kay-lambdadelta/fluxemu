@@ -25,6 +25,14 @@ mod handle;
 
 pub(crate) use handle::TaskEntry;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interaction<T, S = ()> {
+    /// The interaction is complete and no settling to the end timestamp is required
+    Complete(T),
+    /// Settle the component to the end timestamp and invoke the completion callback
+    Settle(S),
+}
+
 #[derive(Debug)]
 struct GlobalComponentMetadata {
     id: ComponentId,
@@ -169,6 +177,94 @@ impl<'a> ComponentRegistry<'a> {
         callback(data.component.as_mut())
     }
 
+    #[inline]
+    pub fn interact_window<'b, C: Component, S, T>(
+        &'b self,
+        id: impl Into<ComponentIdentifier<'b>>,
+        start_timestamp: Period,
+        end_timestamp: Period,
+        start: impl FnOnce(&mut C) -> Interaction<T, S>,
+        finish: impl FnOnce(&mut C, S) -> T,
+    ) -> Option<T> {
+        self.interact_window_dyn(
+            id,
+            start_timestamp,
+            end_timestamp,
+            #[inline]
+            |component| {
+                let component = (component as &mut dyn Any).downcast_mut::<C>().unwrap();
+
+                start(component)
+            },
+            #[inline]
+            |component, state| {
+                let component = (component as &mut dyn Any).downcast_mut::<C>().unwrap();
+
+                finish(component, state)
+            },
+        )
+    }
+
+    #[inline]
+    pub fn interact_window_handle<C: ?Sized, S, T>(
+        &self,
+        handle: &ComponentHandle<C>,
+        start_timestamp: Period,
+        end_timestamp: Period,
+        start: impl FnOnce(&mut C) -> Interaction<T, S>,
+        finish: impl FnOnce(&mut C, S) -> T,
+    ) -> Option<T> {
+        self.interact_window_dyn(
+            handle,
+            start_timestamp,
+            end_timestamp,
+            #[inline]
+            |component| start(handle.cast(component)),
+            #[inline]
+            |component, state| finish(handle.cast(component), state),
+        )
+    }
+
+    #[inline]
+    pub fn interact_window_dyn<'b, S, T>(
+        &'b self,
+        id: impl Into<ComponentIdentifier<'b>>,
+        start_timestamp: Period,
+        end_timestamp: Period,
+        start: impl FnOnce(&mut dyn Component) -> Interaction<T, S>,
+        finish: impl FnOnce(&mut dyn Component, S) -> T,
+    ) -> Option<T> {
+        let id = self.convert_identifier(id)?;
+
+        self.synchronize_component(id, start_timestamp);
+
+        let interaction = {
+            let mut data = self.take_component_data(id);
+            let _guard = DispatchGuard::enter(id, start_timestamp);
+
+            start(data.component.as_mut())
+        };
+
+        let result = match interaction {
+            Interaction::Complete(result) => result,
+            Interaction::Settle(state) => {
+                let finish_timestamp = if end_timestamp > start_timestamp {
+                    self.settle_component(id, end_timestamp);
+                    end_timestamp
+                } else {
+                    start_timestamp
+                };
+
+                let mut data = self.take_component_data(id);
+                let _guard = DispatchGuard::enter(id, finish_timestamp);
+
+                finish(data.component.as_mut(), state)
+            }
+        };
+
+        Some(result)
+    }
+
     pub(crate) fn ensure_task_queued(&self, path: &ResourcePath, consumed_deadline: Period) {
         let Some(id) = path
             .parent()
@@ -192,6 +288,74 @@ impl<'a> ComponentRegistry<'a> {
                 .reschedule_task(path.clone(), next_deadline);
 
             entry.last_requeued_deadline = next_deadline;
+        }
+    }
+
+    fn settle_component(&self, id: ComponentId, latch_timestamp: Period) {
+        let path = {
+            let store = unsafe { &mut *self.local_data().get() };
+
+            self.fetch_or_acquire_component(id, store).path.clone()
+        };
+        let queue = &self.runtime.machine().scheduler.queue;
+
+        loop {
+            let next_event = queue
+                .next_event_deadline_for(&path)
+                .filter(|deadline| *deadline <= latch_timestamp);
+
+            let stop_timestamp = next_event.unwrap_or(latch_timestamp);
+            self.run_tasks_isolated(id, &path, stop_timestamp);
+
+            if queue
+                .next_event_deadline_for(&path)
+                .is_some_and(|deadline| deadline < stop_timestamp)
+            {
+                continue;
+            }
+
+            let Some(deadline) = next_event else {
+                break;
+            };
+
+            if let Some(event) = queue.take_event_for(&path, deadline) {
+                let mut data = self.take_component_data(id);
+                let _guard = DispatchGuard::enter(id, deadline);
+
+                data.component.handle_event(event);
+            }
+        }
+    }
+
+    fn run_tasks_isolated(&self, id: ComponentId, path: &ComponentPath, target_timestamp: Period) {
+        let mut data = self.take_component_data(id);
+        let data_mut = &mut *data;
+
+        for entry in data_mut.tasks.values_mut() {
+            if acts_before(
+                entry.current_timestamp,
+                entry.required_next_allocation,
+                target_timestamp,
+            ) {
+                let guard = DispatchGuard::enter(id, entry.current_timestamp);
+
+                let mut context = Context {
+                    runtime: self.runtime,
+                    current_timestamp: &mut entry.current_timestamp,
+                    target_timestamp,
+                    required_next_allocation: &mut entry.required_next_allocation,
+                    isolated: Some(path),
+                };
+
+                entry.task.run(data_mut.component.as_mut(), &mut context);
+                drop(guard);
+
+                assert_ne!(
+                    entry.required_next_allocation,
+                    Period::ZERO,
+                    "Task attempted to allocate zero time"
+                );
+            }
         }
     }
 
@@ -291,6 +455,7 @@ impl<'a> ComponentRegistry<'a> {
                         current_timestamp: &mut entry.current_timestamp,
                         target_timestamp,
                         required_next_allocation: &mut entry.required_next_allocation,
+                        isolated: None,
                     };
 
                     // Run task

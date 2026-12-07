@@ -160,6 +160,59 @@ impl Queue {
         }
     }
 
+    pub(crate) fn next_event_deadline_for(&self, target: &ComponentPath) -> Option<Period> {
+        self.state
+            .lock()
+            .unwrap()
+            .heap
+            .iter()
+            .filter_map(|item| match &item.type_ {
+                Type::Event { path, .. } if path == target => Some(item.deadline()),
+                _ => None,
+            })
+            .min()
+    }
+
+    pub(crate) fn take_event_for(
+        &self,
+        target: &ComponentPath,
+        deadline: Period,
+    ) -> Option<Box<dyn Event>> {
+        let mut state = self.state.lock().unwrap();
+
+        let mut items = core::mem::take(&mut state.heap).into_vec();
+        let index = items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.deadline() == deadline
+                    && matches!(&item.type_, Type::Event { path, .. } if path == target)
+            })
+            .min_by_key(|(_, item)| item.key.0.1)
+            .map(|(index, _)| index);
+
+        let taken = index.map(|index| items.swap_remove(index));
+        state.heap = items.into();
+
+        let Type::Event { path, mode, data } = taken?.type_ else {
+            unreachable!()
+        };
+
+        if let EventMode::Repeating { period } = mode {
+            state.push(
+                deadline + period,
+                Type::Event {
+                    path,
+                    mode,
+                    data: dyn_clone::clone_box(data.as_ref()),
+                },
+            );
+            self.preemption_signal.bump();
+        }
+
+        Some(data)
+    }
+
     #[inline]
     pub fn next_deadline(&self) -> Option<Period> {
         self.state

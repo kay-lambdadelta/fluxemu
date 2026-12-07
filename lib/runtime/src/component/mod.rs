@@ -19,6 +19,14 @@ mod registry;
 pub use handle::ComponentHandle;
 pub use registry::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPhase {
+    /// Beginning of the bus read
+    Assert,
+    /// End of the bus read after settling
+    Latch,
+}
+
 /// Basic supertrait for all components
 ///
 /// NONE of these methods should be directly called by other components, they are for runtime use only.
@@ -77,6 +85,19 @@ pub trait Component: Send + Sync + Debug + Any {
 
     /// Handle an event targeted towards this component
     fn handle_event(&mut self, event: Box<dyn Event>) {}
+
+    fn memory_read_window(
+        &mut self,
+        address: Address,
+        address_space: AddressSpaceId,
+        avoid_side_effects: bool,
+        phase: ReadPhase,
+        buffer: &mut [u8],
+    ) -> Result<Interaction<()>, MemoryError> {
+        self.memory_read(address, address_space, avoid_side_effects, buffer)?;
+
+        Ok(Interaction::Complete(()))
+    }
 
     /// Called after a snapshot or save has been loaded
     ///
