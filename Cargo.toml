@@ -58,7 +58,7 @@ jiff = "1.1"
 keyboard-types = { version = "0.8", default-features = false, features = ["serde"] }
 libc = "0.2"
 libseat = "0.2"
-lucide-icons = "1.87"
+lucide-icons = "1.88"
 md-5 = "0.11"
 memmap2 = "0.9"
 multiversion = "0.9"
@@ -84,7 +84,7 @@ rand = "0.10"
 rangemap = { version = "1.9", features = ["serde1"] }
 ratatui = "0.30"
 ratatui-explorer = "0.3"
-ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12.0", default-features = false, features = ["crossterm"] }
 raw-window-handle = "0.6"
 rayon = "1.12"
 read-fonts = "0.47"
