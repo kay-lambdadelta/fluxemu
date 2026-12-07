@@ -127,6 +127,15 @@ async fn export_rom(context: &ExportContext, rom_id: RomId, source_rom_path: Pat
             continue;
         }
 
+        if fs::symlink_metadata(&destination_rom_path).await.is_ok() {
+            tracing::debug!(
+                "Skipping existing ROM at {}",
+                destination_rom_path.display()
+            );
+
+            continue;
+        }
+
         if let Some(parent) = destination_rom_path.parent() {
             let _ = fs::create_dir_all(parent).await;
         }

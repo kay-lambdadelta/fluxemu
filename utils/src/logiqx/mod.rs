@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     error::Error,
     io::BufRead,
     str::FromStr,
@@ -32,6 +32,15 @@ pub struct Datafile {
 #[derive(Debug, Deserialize)]
 pub struct Header {
     pub name: String,
+    pub version: Option<String>,
+}
+
+impl Header {
+    fn is_numbered(&self) -> bool {
+        self.version
+            .as_deref()
+            .is_some_and(|version| version.trim_start().starts_with('#'))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,11 +208,38 @@ fn stem(path: &str) -> &str {
     path.rsplit_once('.').map_or(path, |(stem, _)| stem)
 }
 
+fn strip_number_prefix<'a>(text: &'a str, id: Option<&str>) -> Option<&'a str> {
+    text.strip_prefix(id?)?.strip_prefix(" - ")
+}
+
 pub fn add_to_database(
     program_database: &ProgramDatabase,
     data_files: impl IntoIterator<Item = (SystemId, Datafile)>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut data_files: Vec<_> = data_files.into_iter().collect();
+
+    let unnumbered_headers: HashSet<_> = data_files
+        .iter()
+        .filter(|(_, data_file)| !data_file.header.is_numbered())
+        .map(|(system, data_file)| (*system, data_file.header.name.clone()))
+        .collect();
+
+    data_files.retain(|(system, data_file)| {
+        let skip = data_file.header.is_numbered()
+            && unnumbered_headers.contains(&(*system, data_file.header.name.clone()));
+
+        if skip {
+            tracing::debug!(
+                "Skipping numbered logiqx database {} ({}) because an unnumbered counterpart is \
+                 present",
+                data_file.header.name,
+                data_file.header.version.as_deref().unwrap_or_default(),
+            );
+        }
+
+        !skip
+    });
+
     data_files.sort_by(|(_, left), (_, right)| left.header.name.cmp(&right.header.name));
 
     let mut programs: BTreeMap<_, PendingProgram> = BTreeMap::new();
@@ -216,11 +252,24 @@ pub fn add_to_database(
             system
         );
 
+        let is_numbered = data_file.header.is_numbered();
         let data_file_name = data_file.header.name;
 
-        for game in data_file.game {
+        for mut game in data_file.game {
             if game.rom.is_empty() {
                 continue;
+            }
+
+            if is_numbered {
+                if let Some(stripped) = strip_number_prefix(&game.name, game.id.as_deref()) {
+                    game.name = stripped.to_string();
+                }
+
+                for rom in &mut game.rom {
+                    if let Some(stripped) = strip_number_prefix(&rom.path, game.id.as_deref()) {
+                        rom.path = stripped.to_string();
+                    }
+                }
             }
 
             let program_id = ProgramId {
