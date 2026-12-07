@@ -138,6 +138,7 @@ impl Queue {
                 Type::AlwaysModeTask { .. } => {
                     // Remove from queue
                     let item = PeekMut::pop(item);
+                    let deadline = item.deadline();
                     let Type::AlwaysModeTask { path } = item.type_ else {
                         unreachable!()
                     };
@@ -152,6 +153,8 @@ impl Queue {
                         timestamp,
                         |_| {},
                     );
+
+                    component_registry.ensure_task_queued(&path, deadline);
                 }
             }
         }

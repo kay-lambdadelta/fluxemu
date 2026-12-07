@@ -16,7 +16,7 @@ use crate::{
         Component, ComponentHandle, ComponentId,
         registry::handle::{ComponentSlot, MutableData},
     },
-    path::ComponentPath,
+    path::{ComponentPath, ResourcePath},
     persistence::{ComponentCodec, ComponentRecord, SnapshotError, TaskTiming},
     scheduler::{Context, Period, acts_before, task::Mode},
 };
@@ -169,6 +169,32 @@ impl<'a> ComponentRegistry<'a> {
         callback(data.component.as_mut())
     }
 
+    pub(crate) fn ensure_task_queued(&self, path: &ResourcePath, consumed_deadline: Period) {
+        let Some(id) = path
+            .parent()
+            .and_then(|parent| self.data().metadata.get(parent))
+            .map(|metadata| metadata.id)
+        else {
+            return;
+        };
+
+        let mut data = self.take_component_data(id);
+
+        if let Some(entry) = data.tasks.get_mut(path.name())
+            && entry.last_requeued_deadline <= consumed_deadline
+        {
+            let next_deadline = entry.current_timestamp + entry.required_next_allocation;
+
+            self.runtime
+                .machine()
+                .scheduler
+                .queue
+                .reschedule_task(path.clone(), next_deadline);
+
+            entry.last_requeued_deadline = next_deadline;
+        }
+    }
+
     /// Advance a component to the timestamp, unless this thread is already running it further up the call stack
     pub(crate) fn synchronize_unless_running(&self, id: ComponentId, target_timestamp: Period) {
         let store = unsafe { &mut *self.local_data().get() };
@@ -289,8 +315,15 @@ impl<'a> ComponentRegistry<'a> {
                         self.runtime.machine().scheduler.queue.next_deadline()
                         && blocking_deadline <= target_timestamp
                     {
-                        earliest_hazard = earliest_hazard.min(blocking_deadline);
                         any_incomplete = true;
+
+                        if !acts_before(
+                            entry.current_timestamp,
+                            entry.required_next_allocation,
+                            blocking_deadline,
+                        ) {
+                            earliest_hazard = earliest_hazard.min(blocking_deadline);
+                        }
                     }
 
                     // If it's an Always task, requeue it
@@ -321,11 +354,13 @@ impl<'a> ComponentRegistry<'a> {
                 break;
             }
 
-            self.runtime
-                .machine()
-                .scheduler
-                .queue
-                .handle_deadlines_until(earliest_hazard, *self);
+            if earliest_hazard != Period::MAX {
+                self.runtime
+                    .machine()
+                    .scheduler
+                    .queue
+                    .handle_deadlines_until(earliest_hazard, *self);
+            }
         }
     }
 
