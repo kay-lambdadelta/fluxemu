@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 
 use super::Region;
 use crate::tia::color::TiaColor;
@@ -12,8 +12,8 @@ impl Region for Pal {
     const DISPLAYED_SCANLINES: Range<u16> = 25..299;
     const TOTAL_SCANLINES: u16 = 312;
 
-    fn frequency() -> Frequency {
-        Frequency::from_num(17734475) / 4
+    fn color_clock_period() -> Period {
+        Period::from_num(4) / 17734475
     }
 
     fn pixel_aspect_ratio() -> Ratio<u32> {

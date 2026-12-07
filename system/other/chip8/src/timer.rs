@@ -5,8 +5,8 @@ use fluxemu_runtime::{
     machine::builder::ComponentBuilder,
     persistence::PersistentComponentState,
     scheduler::{
-        Frequency, QuantaAllocator,
-        task::{FrequencyBased, Mode},
+        Period, QuantaAllocator,
+        task::{Mode, Periodic},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,7 @@ impl<P: Platform> ComponentConfig<P> for TimerConfig {
         component_builder.task(
             "synchronization",
             Mode::OnDemand,
-            FrequencyBased::new(Frequency::from_num(60), Self::Component::task),
+            Periodic::new(Period::ONE / 60, Self::Component::task),
         );
 
         Ok(Chip8Timer {

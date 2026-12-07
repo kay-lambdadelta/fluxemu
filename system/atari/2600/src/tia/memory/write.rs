@@ -1,9 +1,6 @@
 use fluxemu_definition_mos6502::{Mos6502, Mos6502Event, Pin, variant::Mos6507};
 use fluxemu_graphics::{api::GraphicsApi, texture::AsViewTexture};
-use fluxemu_runtime::{
-    RuntimeHandle,
-    scheduler::{Period, event::EventMode},
-};
+use fluxemu_runtime::{RuntimeHandle, scheduler::event::EventMode};
 
 use super::WriteRegisters;
 use crate::tia::{
@@ -70,8 +67,8 @@ impl<R: Region, G: GraphicsApi> Tia<R, G> {
                         },
                     );
 
-                    let until = Period::from_num(SCANLINE_LENGTH - self.state.electron_beam.x)
-                        / R::frequency();
+                    let until = R::color_clock_period()
+                        * u128::from(SCANLINE_LENGTH - self.state.electron_beam.x);
                     runtime.schedule_event_relative::<Mos6502<Mos6507>>(
                         &self.cpu_path,
                         EventMode::Once,

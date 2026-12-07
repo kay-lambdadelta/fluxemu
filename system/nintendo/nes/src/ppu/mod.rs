@@ -22,7 +22,7 @@ use fluxemu_runtime::{
     scheduler::{
         Period,
         event::{Event, EventMode, downcast_event},
-        task::{FrequencyBased, Mode},
+        task::{Mode, Periodic},
     },
 };
 use nalgebra::Point2;
@@ -133,7 +133,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
         self,
         component_builder: ComponentBuilder<P, Self::Component>,
     ) -> Result<Self::Component, Box<dyn core::error::Error>> {
-        let frequency = R::master_clock() / R::PPU_CLOCK_DIVISOR as u128;
+        let period = R::ppu_period();
 
         let (component_builder, framebuffer_path) = component_builder
             .bus_master(self.cpu_address_space)
@@ -141,7 +141,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
             .task(
                 "synchronization",
                 Mode::OnDemand,
-                FrequencyBased::new(frequency, Self::Component::task),
+                Periodic::new(period, Self::Component::task),
             )
             .framebuffer(
                 "framebuffer",
@@ -187,7 +187,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
             .schedule_event::<Self::Component>(
                 // x: 1, y: 241
                 &my_path,
-                Period::from_num(time) / frequency,
+                period * u128::from(time),
                 EventMode::Once,
                 PpuEvent::VblankStart,
             );
@@ -262,7 +262,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
                 nmi_armed: false,
                 nmi_line_low: false,
                 suppress_vblank: false,
-                next_vblank_timestamp: Period::from_num(time) / frequency,
+                next_vblank_timestamp: period * u128::from(time),
                 vblank_end_timestamp: Period::ZERO,
             },
             backend: None,
@@ -273,7 +273,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
             ppu_address_space: self.ppu_address_space,
             palette: R::generate_palette().map(|emphasis| emphasis.map(Srgba::from)),
             path: component_builder.path().clone(),
-            period: frequency.recip(),
+            period,
             framebuffer_path,
         })
     }
@@ -595,8 +595,7 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
                             },
                         );
 
-                        let processor_period =
-                            (R::master_clock() / R::CPU_CLOCK_DIVISOR as u128).recip();
+                        let processor_period = R::processor_period();
                         let write_cycle = (timestamp / processor_period).to_num::<u128>();
                         let halt_cycle = write_cycle + 1;
                         let stall_cycles = OAM_DMA_STALL_CYCLES

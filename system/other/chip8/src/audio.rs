@@ -6,8 +6,8 @@ use fluxemu_runtime::{
     machine::builder::ComponentBuilder,
     persistence::PersistentComponentState,
     scheduler::{
-        Frequency, Period, QuantaAllocator,
-        task::{FrequencyBased, Mode},
+        Period, QuantaAllocator,
+        task::{Mode, Periodic},
     },
 };
 use nalgebra::SVector;
@@ -30,7 +30,7 @@ pub struct State {
 pub struct Audio {
     state: State,
     buffer: AllocRingBuffer<SVector<f32, 1>>,
-    processor_frequency: Frequency,
+    processor_period: Period,
 }
 
 impl PersistentComponentState<Audio> for State {
@@ -50,8 +50,8 @@ impl Audio {
 
     #[inline]
     fn task(&mut self, _runtime_handle: &RuntimeHandle, quanta_allocator: QuantaAllocator<'_, '_>) {
-        let timer_period = Period::from_num(60).recip();
-        let samples_per_tick = INTERNAL_SAMPLE_RATE / self.processor_frequency.to_num::<f32>();
+        let timer_period = Period::ONE / 60;
+        let samples_per_tick = INTERNAL_SAMPLE_RATE * self.processor_period.to_num::<f32>();
 
         for _ in quanta_allocator {
             self.state.audio_accumulator += samples_per_tick;
@@ -69,7 +69,7 @@ impl Audio {
                 self.state.audio_accumulator -= 1.0;
             }
 
-            self.state.timer_accumulator += self.processor_frequency.recip();
+            self.state.timer_accumulator += self.processor_period;
 
             while self.state.timer_accumulator >= timer_period {
                 self.state.timer = self.state.timer.saturating_sub(1);
@@ -94,7 +94,7 @@ impl Component for Audio {
 
 #[derive(Debug)]
 pub struct Chip8AudioConfig {
-    pub processor_frequency: Frequency,
+    pub processor_period: Period,
 }
 
 impl<P: Platform> ComponentConfig<P> for Chip8AudioConfig {
@@ -108,7 +108,7 @@ impl<P: Platform> ComponentConfig<P> for Chip8AudioConfig {
             .task(
                 "synchronization",
                 Mode::OnDemand,
-                FrequencyBased::new(self.processor_frequency, Self::Component::task),
+                Periodic::new(self.processor_period, Self::Component::task),
             )
             .audio_channel("mono");
 
@@ -120,7 +120,7 @@ impl<P: Platform> ComponentConfig<P> for Chip8AudioConfig {
                 audio_accumulator: 0.0,
             },
             buffer: AllocRingBuffer::new(INTERNAL_SAMPLE_RATE as _),
-            processor_frequency: self.processor_frequency,
+            processor_period: self.processor_period,
         })
     }
 }

@@ -97,13 +97,13 @@ impl Queue {
 
             match &item.type_ {
                 Type::Event { path, mode, data } => {
-                    let (path, deadline, data) = if let EventMode::Repeating { frequency } = mode {
+                    let (path, deadline, data) = if let EventMode::Repeating { period } = mode {
                         // Copy needed data
                         let deadline = item.deadline();
                         let data = dyn_clone::clone_box(data.as_ref());
                         let path = path.clone();
 
-                        let next_deadline = deadline + frequency.recip();
+                        let next_deadline = deadline + *period;
 
                         // Assign to its next deadline
                         item.key = Reverse((next_deadline, next_sequence));

@@ -10,8 +10,8 @@ use fluxemu_runtime::{
     memory::AddressSpaceId,
     persistence::{PersistentComponentState, PersistentRandomGenerator},
     scheduler::{
-        Frequency, QuantaAllocator,
-        task::{FrequencyBased, Mode},
+        Period, QuantaAllocator,
+        task::{Mode, Periodic},
     },
 };
 use input::{Chip8Key, Chip8KeyCode};
@@ -204,7 +204,7 @@ pub struct ProcessorConfig<G: GraphicsApi> {
     pub display: ComponentHandle<Chip8Display<G>>,
     pub audio: ComponentHandle<Audio>,
     pub timer: ComponentHandle<Chip8Timer>,
-    pub frequency: Frequency,
+    pub period: Period,
     pub force_mode: Option<Chip8Mode>,
     pub always_shr_in_place: bool,
     pub stall_on_draw_until_vsync: bool,
@@ -228,7 +228,7 @@ impl<P: Platform> ComponentConfig<P> for ProcessorConfig<P::GraphicsApi> {
             .task(
                 "synchronization",
                 Mode::Always,
-                FrequencyBased::new(self.frequency, Self::Component::task),
+                Periodic::new(self.period, Self::Component::task),
             )
             .input("keypad", DEFAULT_MAPPINGS);
 

@@ -3,19 +3,19 @@ use std::{fmt::Debug, marker::PhantomData};
 use crate::{
     RuntimeHandle,
     component::Component,
-    scheduler::{Context, Frequency, Period, QuantaAllocator, task::Task},
+    scheduler::{Context, Period, QuantaAllocator, task::Task},
 };
 
-/// Task that wraps a closure to conveniently provide frequency based ticking with less boilerplate
-pub struct FrequencyBased<C, MC> {
+/// Task that wraps a closure to conveniently provide periodic ticking with less boilerplate
+pub struct Periodic<C, MC> {
     period: Period,
     callback: MC,
     _phantom: PhantomData<fn() -> C>,
 }
 
-impl<C, MC> Debug for FrequencyBased<C, MC> {
+impl<C, MC> Debug for Periodic<C, MC> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FrequencyBased")
+        f.debug_struct("Periodic")
             .field("period", &self.period)
             .finish_non_exhaustive()
     }
@@ -24,14 +24,14 @@ impl<C, MC> Debug for FrequencyBased<C, MC> {
 impl<
     C: Component,
     MC: FnMut(&mut C, &RuntimeHandle, QuantaAllocator<'_, '_>) + Send + Sync + 'static,
-> FrequencyBased<C, MC>
+> Periodic<C, MC>
 {
-    /// Create a new [`FrequencyBased`] task with the given frequency and callback.
-    pub fn new(frequency: Frequency, callback: MC) -> Self {
-        assert_ne!(frequency, Period::ZERO, "Frequency must not be zero");
+    /// Create a new [`Periodic`] task with the given period and callback.
+    pub fn new(period: Period, callback: MC) -> Self {
+        assert_ne!(period, Period::ZERO, "Period must not be zero");
 
         Self {
-            period: frequency.recip(),
+            period,
             callback,
             _phantom: PhantomData,
         }
@@ -41,7 +41,7 @@ impl<
 impl<
     C: Component,
     MC: FnMut(&mut C, &RuntimeHandle, QuantaAllocator<'_, '_>) + Send + Sync + 'static,
-> Task for FrequencyBased<C, MC>
+> Task for Periodic<C, MC>
 {
     type Component = C;
 

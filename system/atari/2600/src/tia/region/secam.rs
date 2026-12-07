@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 
 use super::Region;
 use crate::tia::color::TiaColor;
@@ -12,7 +12,7 @@ impl Region for Secam {
     const DISPLAYED_SCANLINES: Range<u16> = 25..299;
     const TOTAL_SCANLINES: u16 = 312;
 
-    fn frequency() -> Frequency {
+    fn color_clock_period() -> Period {
         todo!()
     }
 

@@ -1,8 +1,8 @@
-mod frequency;
+mod periodic;
 
 use std::{any::Any, fmt::Debug};
 
-pub use frequency::FrequencyBased;
+pub use periodic::Periodic;
 
 use crate::{component::Component, scheduler::Context};
 

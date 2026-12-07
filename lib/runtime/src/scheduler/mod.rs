@@ -46,9 +46,6 @@ impl Scheduler {
 /// Type representing a period, or an inverse frequency, as a [Q64.64](https://en.wikipedia.org/wiki/Q_(number_format))
 pub type Period = FixedU128<U64>;
 
-/// Type representing a frequency, or an inverse period, as a [Q64.64](https://en.wikipedia.org/wiki/Q_(number_format))
-pub type Frequency = FixedU128<U64>;
-
 /// Context to begin the synchronization process
 #[derive(Debug)]
 pub struct Context<'a> {

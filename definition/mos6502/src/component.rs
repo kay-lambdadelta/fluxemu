@@ -9,9 +9,9 @@ use fluxemu_runtime::{
     memory::{Address, AddressSpaceId},
     persistence::PersistentComponentState,
     scheduler::{
-        Frequency, QuantaAllocator,
+        Period, QuantaAllocator,
         event::{Event, downcast_event},
-        task::{FrequencyBased, Mode},
+        task::{Mode, Periodic},
     },
 };
 use serde::Serialize;
@@ -62,15 +62,15 @@ impl<V: Variant> Component for Mos6502<V> {
 
 #[derive(Debug)]
 pub struct Config<V: Variant> {
-    frequency: Frequency,
+    period: Period,
     assigned_address_space: AddressSpaceId,
     _phantom: PhantomData<V>,
 }
 
 impl<V: Variant> Config<V> {
-    pub fn new(frequency: Frequency, assigned_address_space: AddressSpaceId) -> Self {
+    pub fn new(period: Period, assigned_address_space: AddressSpaceId) -> Self {
         Self {
-            frequency,
+            period,
             assigned_address_space,
             _phantom: PhantomData,
         }
@@ -89,7 +89,7 @@ impl<P: Platform, V: Variant> ComponentConfig<P> for Config<V> {
             .task(
                 "synchronization",
                 Mode::Always,
-                FrequencyBased::new(self.frequency, Self::Component::task),
+                Periodic::new(self.period, Self::Component::task),
             );
 
         let mut component = Mos6502 {

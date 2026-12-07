@@ -11,7 +11,7 @@ use fluxemu_runtime::{
     graphics::Submitter,
     machine::Machine,
     memory::{Layer, MapTarget, MemoryMapCommand, Permissions},
-    scheduler::Frequency,
+    scheduler::Period,
 };
 
 fn produce_memory() -> [u8; 0x10000] {
@@ -81,7 +81,7 @@ fn build_machine<V: Variant>() -> Arc<Machine> {
     let (machine, _) = machine
         .component(
             "cpu",
-            Config::<V>::new(Frequency::from_num(1000000), address_space),
+            Config::<V>::new(Period::ONE / 1000000, address_space),
         )
         .unwrap();
 

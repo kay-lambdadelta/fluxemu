@@ -1,7 +1,7 @@
 use core::{f32::consts::TAU, ops::Range};
 
 use fluxemu_math::color::YIQ_TO_RGB_NTSC_1953;
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use nalgebra::{Rotation, SMatrix};
 use palette::Srgb;
 
@@ -21,9 +21,9 @@ impl Region for Ntsc {
     const VISIBLE_SCANLINES: u16 = 240;
 
     #[inline]
-    fn master_clock() -> Frequency {
+    fn master_period() -> Period {
         // 236.25 MHz / 11
-        Frequency::from_num(236250000) / 11
+        Period::from_num(11) / 236250000
     }
 
     #[inline]

@@ -1,6 +1,6 @@
 use std::{ops::Range, sync::LazyLock};
 
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use nalgebra::SMatrix;
 use palette::{FromColor, Hsl, Srgb};
 
@@ -58,8 +58,8 @@ impl Region for Ntsc {
     const TOTAL_SCANLINES: u16 = 262;
 
     #[inline]
-    fn frequency() -> Frequency {
-        Frequency::from_num(3579545)
+    fn color_clock_period() -> Period {
+        Period::ONE / 3579545
     }
 
     #[inline]

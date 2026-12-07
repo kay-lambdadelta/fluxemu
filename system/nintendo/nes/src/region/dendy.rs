@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use palette::Srgb;
 
 use super::Region;
@@ -17,7 +17,7 @@ impl Region for Dendy {
     const VBLANK_LENGTH: u16 = 0;
     const VISIBLE_SCANLINES: u16 = 0;
 
-    fn master_clock() -> Frequency {
+    fn master_period() -> Period {
         todo!()
     }
 

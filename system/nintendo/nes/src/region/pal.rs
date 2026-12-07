@@ -1,7 +1,7 @@
 use core::{f32::consts::TAU, ops::Range};
 
 use fluxemu_math::color::YUV_TO_RGB_SDTV_WITH_BT470;
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use nalgebra::Rotation;
 use palette::Srgb;
 
@@ -20,9 +20,9 @@ impl Region for Pal {
     const VBLANK_LENGTH: u16 = 70;
     const VISIBLE_SCANLINES: u16 = 240;
 
-    fn master_clock() -> Frequency {
+    fn master_period() -> Period {
         // ~53.203425 MHZ / 2
-        Frequency::from_num(53203425) / 2
+        Period::from_num(2) / 53203425
     }
 
     fn pixel_aspect_ratio() -> Ratio<u32> {

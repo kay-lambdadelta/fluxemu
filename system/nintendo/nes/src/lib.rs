@@ -253,7 +253,7 @@ impl<P: Platform> System<P> for Nes {
                 let (machine_builder, processor) = machine_builder.component(
                     "cpu",
                     fluxemu_definition_mos6502::Config::<Ricoh2A0x>::new(
-                        Ntsc::master_clock() / Ntsc::CPU_CLOCK_DIVISOR as u128,
+                        Ntsc::processor_period(),
                         cpu_address_space,
                     ),
                 )?;
@@ -277,7 +277,7 @@ impl<P: Platform> System<P> for Nes {
                 let (machine_builder, processor) = machine_builder.component(
                     "cpu",
                     fluxemu_definition_mos6502::Config::<Ricoh2A0x>::new(
-                        Pal::master_clock() / Pal::CPU_CLOCK_DIVISOR as u128,
+                        Pal::processor_period(),
                         cpu_address_space,
                     ),
                 )?;

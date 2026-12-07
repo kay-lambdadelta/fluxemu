@@ -12,7 +12,7 @@ use fluxemu_runtime::{
     machine::builder::ComponentBuilder,
     memory::{AddressSpaceId, MemoryMapCommand, Permissions},
     path::ComponentPath,
-    scheduler::task::{FrequencyBased, Mode},
+    scheduler::task::{Mode, Periodic},
 };
 use nalgebra::Point2;
 use palette::named::BLACK;
@@ -54,7 +54,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for TiaConfig<R> {
             .task(
                 "synchronization",
                 Mode::OnDemand,
-                FrequencyBased::new(R::frequency(), Self::Component::task),
+                Periodic::new(R::color_clock_period(), Self::Component::task),
             )
             .framebuffer(
                 "framebuffer",

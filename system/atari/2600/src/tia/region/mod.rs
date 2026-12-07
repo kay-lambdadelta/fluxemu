@@ -1,6 +1,6 @@
 use std::{fmt::Debug, ops::Range};
 
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use palette::Srgb;
 
 use super::color::TiaColor;
@@ -13,7 +13,7 @@ pub trait Region: Send + Sync + Debug + 'static {
     const TOTAL_SCANLINES: u16;
     const DISPLAYED_SCANLINES: Range<u16>;
 
-    fn frequency() -> Frequency;
+    fn color_clock_period() -> Period;
 
     fn pixel_aspect_ratio() -> Ratio<u32>;
 

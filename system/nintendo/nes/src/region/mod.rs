@@ -1,6 +1,6 @@
 use core::{fmt::Debug, ops::Range};
 
-use fluxemu_runtime::{graphics::Ratio, scheduler::Frequency};
+use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use palette::Srgb;
 
 use crate::ppu::DUMMY_SCANLINE_COUNT;
@@ -21,7 +21,15 @@ pub trait Region: Send + Sync + Debug + 'static {
     const CPU_CLOCK_DIVISOR: u8;
     const DISPLAYED_SCANLINES: Range<u16>;
 
-    fn master_clock() -> Frequency;
+    fn master_period() -> Period;
+
+    fn processor_period() -> Period {
+        Self::master_period() * u128::from(Self::CPU_CLOCK_DIVISOR)
+    }
+
+    fn ppu_period() -> Period {
+        Self::master_period() * u128::from(Self::PPU_CLOCK_DIVISOR)
+    }
     fn pixel_aspect_ratio() -> Ratio<u32>;
     fn generate_palette() -> [[Srgb<u8>; 64]; 8];
 }

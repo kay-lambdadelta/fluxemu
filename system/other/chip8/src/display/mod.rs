@@ -15,8 +15,8 @@ use fluxemu_runtime::{
     machine::builder::ComponentBuilder,
     persistence::PersistentComponentState,
     scheduler::{
-        Frequency, QuantaAllocator,
-        task::{FrequencyBased, Mode},
+        Period, QuantaAllocator,
+        task::{Mode, Periodic},
     },
 };
 use nalgebra::{Point2, Vector2};
@@ -225,7 +225,7 @@ impl<P: Platform> ComponentConfig<P> for DisplayConfig {
             .task(
                 "synchronization",
                 Mode::OnDemand,
-                FrequencyBased::new(Frequency::from_num(60), Self::Component::task),
+                Periodic::new(Period::ONE / 60, Self::Component::task),
             )
             .framebuffer("framebuffer", DisplayGeometry::SQUARE, |component, path| {
                 component

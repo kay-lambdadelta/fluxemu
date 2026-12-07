@@ -136,7 +136,10 @@ fn common<R: Region, P: Platform>(
 
     let (machine_builder, cpu) = machine_builder.component(
         "mos6502",
-        fluxemu_definition_mos6502::Config::<Mos6507>::new(R::frequency() / 3, cpu_address_space),
+        fluxemu_definition_mos6502::Config::<Mos6507>::new(
+            R::color_clock_period() * 3,
+            cpu_address_space,
+        ),
     )?;
 
     let (machine_builder, _) = machine_builder.component(
@@ -144,7 +147,7 @@ fn common<R: Region, P: Platform>(
         Mos6532RiotConfig {
             swcha: Some(joystick.path().clone()),
             swchb: Some(joystick.path().clone()),
-            frequency: R::frequency() / 3,
+            period: R::color_clock_period() * 3,
             registers_assigned_address: RIOT_REGISTERS_ADDRESS,
             ram_assigned_address: 0x80,
             assigned_address_space: cpu_address_space,

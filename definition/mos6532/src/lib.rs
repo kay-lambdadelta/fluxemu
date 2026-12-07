@@ -16,7 +16,7 @@ use fluxemu_runtime::{
     path::ComponentPath,
     persistence::PersistentComponentState,
     scheduler::{
-        Frequency, Period,
+        Period,
         event::{Event, EventMode, downcast_event},
     },
 };
@@ -402,7 +402,7 @@ impl<P: Platform> ComponentConfig<P> for Mos6532RiotConfig {
                 instat: 0,
                 timer: None,
             },
-            period: self.frequency.recip(),
+            period: self.period,
             config: self,
             path,
         })
@@ -411,7 +411,7 @@ impl<P: Platform> ComponentConfig<P> for Mos6532RiotConfig {
 
 #[derive(Debug)]
 pub struct Mos6532RiotConfig {
-    pub frequency: Frequency,
+    pub period: Period,
     pub registers_assigned_address: Address,
     pub ram_assigned_address: Address,
     pub assigned_address_space: AddressSpaceId,

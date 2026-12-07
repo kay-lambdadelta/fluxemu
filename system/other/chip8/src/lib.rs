@@ -9,7 +9,7 @@ use fluxemu_program::{OtherSystem, SystemId};
 use fluxemu_runtime::{
     machine::builder::{MachineBuilder, RomRequirement, SealedMachineBuilder},
     memory::{Layer, MapTarget, MemoryMapCommand, Permissions},
-    scheduler::Frequency,
+    scheduler::Period,
 };
 use fluxemu_system::System;
 use font::CHIP8_FONT;
@@ -51,7 +51,7 @@ impl<P: Platform> System<P> for Chip8 {
         let (machine_builder, audio) = machine_builder.component(
             "audio",
             Chip8AudioConfig {
-                processor_frequency: Frequency::from_num(600),
+                processor_period: Period::ONE / 600,
             },
         )?;
         let (machine_builder, display) =
@@ -63,7 +63,7 @@ impl<P: Platform> System<P> for Chip8 {
                 timer,
                 audio,
                 display,
-                frequency: Frequency::from_num(700),
+                period: Period::ONE / 700,
                 force_mode: None,
                 always_shr_in_place: false,
                 stall_on_draw_until_vsync: false,
