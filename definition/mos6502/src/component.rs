@@ -432,12 +432,14 @@ impl<V: Variant> Mos6502<V> {
 
             let is_read_cycle = match current_cycle.bus_mode {
                 BusMode::Read => {
-                    let _ = address_space.read_latched::<_, false>(
+                    if let Ok(value) = address_space.read_le_value_latched_with_seed::<u8, false>(
                         self.state.bus.address as Address,
                         timestamp,
                         latch_timestamp,
-                        core::slice::from_mut(&mut self.state.bus.data),
-                    );
+                        self.state.bus.data,
+                    ) {
+                        self.state.bus.data = value;
+                    }
 
                     true
                 }

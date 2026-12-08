@@ -8,7 +8,7 @@ use crate::{
     RuntimeHandle,
     component::{ComponentId, Interaction, ReadPhase},
     memory::{
-        Address, AddressSpaceId, MemoryError, MemoryErrorType, PAGE_SIZE, PageTable,
+        Address, AddressSpaceId, MemoryError, MemoryErrorType, MemoryId, PAGE_SIZE, PageTable,
         PageTableEntry, PageTableTarget,
     },
     scheduler::Period,
@@ -45,6 +45,44 @@ impl AddressSpace<'_> {
         latch_timestamp: Period,
         buffer: &mut B,
     ) -> Result<(), MemoryError> {
+        let page_table = self.data.get_read_table(&self.guard);
+        let width_mask = self.data.width_mask;
+        let buffer = buffer.as_mut();
+
+        if let Some(target) =
+            find_fast_read_target(address & width_mask, buffer.len(), width_mask, page_table)
+        {
+            match target {
+                FastReadTarget::Immutable(bytes) => {
+                    buffer.copy_from_slice(bytes);
+                }
+                FastReadTarget::Memory { destination, id } => {
+                    // SAFETY: `commit` only creates memory entries for registered regions that fit within them, and the access lies within this entry
+                    unsafe {
+                        self.runtime.memory_registry().read(id, destination, buffer);
+                    }
+                }
+            }
+
+            return Ok(());
+        }
+
+        self.read_latched_slow::<AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            latch_timestamp,
+            buffer,
+        )
+    }
+
+    #[cold]
+    fn read_latched_slow<const AVOID_SIDE_EFFECTS: bool>(
+        &mut self,
+        address: Address,
+        current_timestamp: Period,
+        latch_timestamp: Period,
+        buffer: &mut [u8],
+    ) -> Result<(), MemoryError> {
         let latch_timestamp = if AVOID_SIDE_EFFECTS {
             current_timestamp
         } else {
@@ -56,7 +94,7 @@ impl AddressSpace<'_> {
             address,
             page_table_slice,
             buffer: chunk_buffer,
-        } in ChunkIter::new(address, self.data.width_mask, buffer.as_mut(), page_table)
+        } in ChunkIter::new(address, self.data.width_mask, buffer, page_table)
         {
             visit_page_entries(
                 address,
@@ -116,16 +154,59 @@ impl AddressSpace<'_> {
     ///
     /// Has the same behavior as [`read`](Self::read)
     #[inline]
-    pub fn read_le_value<T: FromBytes, const AVOID_SIDE_EFFECTS: bool>(
+    pub fn read_le_value<
+        T: Default + ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
         &mut self,
         address: Address,
         current_timestamp: Period,
-    ) -> Result<T, MemoryError>
-    where
-        T::Bytes: Default,
-    {
-        let buffer =
-            self.read_value_bytes::<T::Bytes, AVOID_SIDE_EFFECTS>(address, current_timestamp)?;
+    ) -> Result<T, MemoryError> {
+        self.read_le_value_with_seed::<T, AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            T::default(),
+        )
+    }
+
+    /// Convenience method for reading a little endian value with an initial open-bus seed
+    #[inline]
+    pub fn read_le_value_with_seed<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        address: Address,
+        current_timestamp: Period,
+        seed: T,
+    ) -> Result<T, MemoryError> {
+        self.read_le_value_latched_with_seed::<T, AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            current_timestamp,
+            seed,
+        )
+    }
+
+    /// Convenience method for reading a latched little endian value with an initial open-bus seed
+    #[inline]
+    pub fn read_le_value_latched_with_seed<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        address: Address,
+        current_timestamp: Period,
+        latch_timestamp: Period,
+        seed: T,
+    ) -> Result<T, MemoryError> {
+        let mut buffer = seed.to_le_bytes();
+        self.read_latched::<_, AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            latch_timestamp,
+            &mut buffer,
+        )?;
         Ok(T::from_le_bytes(&buffer))
     }
 
@@ -133,79 +214,60 @@ impl AddressSpace<'_> {
     ///
     /// Has the same behavior as [`read`](Self::read)
     #[inline]
-    pub fn read_be_value<T: FromBytes, const AVOID_SIDE_EFFECTS: bool>(
+    pub fn read_be_value<
+        T: Default + ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
         &mut self,
         address: Address,
         current_timestamp: Period,
-    ) -> Result<T, MemoryError>
-    where
-        T::Bytes: Default,
-    {
-        let buffer =
-            self.read_value_bytes::<T::Bytes, AVOID_SIDE_EFFECTS>(address, current_timestamp)?;
+    ) -> Result<T, MemoryError> {
+        self.read_be_value_with_seed::<T, AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            T::default(),
+        )
+    }
+
+    /// Convenience method for reading a big endian value with an initial open-bus seed
+    #[inline]
+    pub fn read_be_value_with_seed<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        address: Address,
+        current_timestamp: Period,
+        seed: T,
+    ) -> Result<T, MemoryError> {
+        self.read_be_value_latched_with_seed::<T, AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            current_timestamp,
+            seed,
+        )
+    }
+
+    /// Convenience method for reading a latched big endian value with an initial open-bus seed
+    #[inline]
+    pub fn read_be_value_latched_with_seed<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        address: Address,
+        current_timestamp: Period,
+        latch_timestamp: Period,
+        seed: T,
+    ) -> Result<T, MemoryError> {
+        let mut buffer = seed.to_be_bytes();
+        self.read_latched::<_, AVOID_SIDE_EFFECTS>(
+            address,
+            current_timestamp,
+            latch_timestamp,
+            &mut buffer,
+        )?;
         Ok(T::from_be_bytes(&buffer))
-    }
-
-    #[inline]
-    fn read_value_bytes<BYTES: NumBytes + Default, const AVOID_SIDE_EFFECTS: bool>(
-        &mut self,
-        address: Address,
-        current_timestamp: Period,
-    ) -> Result<BYTES, MemoryError> {
-        let page_table = self.data.get_read_table(&self.guard);
-        let width_mask = self.data.width_mask;
-        let mut buffer = BYTES::default();
-
-        if let Some((target, offset)) = find_covering_entry(
-            address & width_mask,
-            buffer.as_ref().len(),
-            width_mask,
-            page_table,
-        ) {
-            match target {
-                PageTableTarget::ImmutableMemory(bytes) => {
-                    let memory_range =
-                        RangeInclusive::from_start_and_length(offset, buffer.as_ref().len());
-
-                    // SAFETY: `commit` ensures memory byte entries are the same size as the range they are assigned to
-                    buffer
-                        .as_mut()
-                        .copy_from_slice(unsafe { bytes.get_unchecked(memory_range) });
-
-                    return Ok(buffer);
-                }
-                PageTableTarget::Memory {
-                    offset: destination_start,
-                    id,
-                } => {
-                    // SAFETY: `commit` only creates memory entries for registered regions that fit within them, and the access lies within this entry
-                    unsafe {
-                        self.runtime.memory_registry().read(
-                            *id,
-                            destination_start + offset,
-                            buffer.as_mut(),
-                        );
-                    }
-
-                    return Ok(buffer);
-                }
-                PageTableTarget::Component { .. } => {}
-            }
-        }
-
-        self.read_value_bytes_slow::<BYTES, AVOID_SIDE_EFFECTS>(address, current_timestamp)
-    }
-
-    #[cold]
-    #[inline]
-    fn read_value_bytes_slow<BYTES: NumBytes + Default, const AVOID_SIDE_EFFECTS: bool>(
-        &mut self,
-        address: Address,
-        current_timestamp: Period,
-    ) -> Result<BYTES, MemoryError> {
-        let mut buffer = BYTES::default();
-        self.read::<_, AVOID_SIDE_EFFECTS>(address, current_timestamp, &mut buffer)?;
-        Ok(buffer)
     }
 
     /// Write a buffer to an address
@@ -221,12 +283,39 @@ impl AddressSpace<'_> {
         buffer: &B,
     ) -> Result<(), MemoryError> {
         let page_table = self.data.get_write_table(&self.guard);
+        let width_mask = self.data.width_mask;
+        let buffer = buffer.as_ref();
+
+        if let Some((id, destination)) =
+            find_fast_write_target(address & width_mask, buffer.len(), width_mask, page_table)
+        {
+            // SAFETY: `commit` only creates memory entries for registered regions that fit within them, and the access lies within this entry
+            unsafe {
+                self.runtime
+                    .memory_registry()
+                    .write(id, destination, buffer);
+            }
+
+            return Ok(());
+        }
+
+        self.write_slow(address, current_timestamp, buffer)
+    }
+
+    #[cold]
+    fn write_slow(
+        &mut self,
+        address: Address,
+        current_timestamp: Period,
+        buffer: &[u8],
+    ) -> Result<(), MemoryError> {
+        let page_table = self.data.get_write_table(&self.guard);
 
         for Chunk {
             address,
             page_table_slice,
             buffer: chunk_buffer,
-        } in ChunkIter::new(address, self.data.width_mask, buffer.as_ref(), page_table)
+        } in ChunkIter::new(address, self.data.width_mask, buffer, page_table)
         {
             visit_page_entries(
                 address,
@@ -284,7 +373,7 @@ impl AddressSpace<'_> {
         current_timestamp: Period,
         value: T,
     ) -> Result<(), MemoryError> {
-        self.write_value_bytes(address, current_timestamp, &value.to_le_bytes())
+        self.write(address, current_timestamp, &value.to_le_bytes())
     }
 
     /// Convenience method for writing a big endian value to an address
@@ -297,55 +386,7 @@ impl AddressSpace<'_> {
         current_timestamp: Period,
         value: T,
     ) -> Result<(), MemoryError> {
-        self.write_value_bytes(address, current_timestamp, &value.to_be_bytes())
-    }
-
-    #[inline]
-    fn write_value_bytes<B: NumBytes + ?Sized>(
-        &mut self,
-        address: Address,
-        current_timestamp: Period,
-        buffer: &B,
-    ) -> Result<(), MemoryError> {
-        let page_table = self.data.get_write_table(&self.guard);
-        let width_mask = self.data.width_mask;
-
-        if let Some((
-            PageTableTarget::Memory {
-                offset: destination_start,
-                id,
-            },
-            offset,
-        )) = find_covering_entry(
-            address & width_mask,
-            buffer.as_ref().len(),
-            width_mask,
-            page_table,
-        ) {
-            // SAFETY: `commit` only creates memory entries for registered regions that fit within them, and the access lies within this entry
-            unsafe {
-                self.runtime.memory_registry().write(
-                    *id,
-                    destination_start + offset,
-                    buffer.as_ref(),
-                );
-            }
-
-            return Ok(());
-        }
-
-        self.write_value_bytes_slow(address, current_timestamp, buffer)
-    }
-
-    #[cold]
-    #[inline]
-    fn write_value_bytes_slow<B: NumBytes + ?Sized>(
-        &mut self,
-        address: Address,
-        current_timestamp: Period,
-        buffer: &B,
-    ) -> Result<(), MemoryError> {
-        self.write(address, current_timestamp, buffer)
+        self.write(address, current_timestamp, &value.to_be_bytes())
     }
 }
 
@@ -450,13 +491,18 @@ impl<'a, BUFFER: SplitableBuffer> Iterator for ChunkIter<'a, BUFFER> {
     }
 }
 
+enum FastReadTarget<'a> {
+    Immutable(&'a [u8]),
+    Memory { destination: Address, id: MemoryId },
+}
+
 #[inline]
-fn find_covering_entry(
+fn find_fast_read_target(
     address: Address,
     length: usize,
     width_mask: Address,
     page_table: &PageTable,
-) -> Option<(&PageTableTarget, Address)> {
+) -> Option<FastReadTarget<'_>> {
     let last = address.checked_add(length.checked_sub(1)?)?;
 
     if last > width_mask || address / PAGE_SIZE != last / PAGE_SIZE {
@@ -467,8 +513,58 @@ fn find_covering_entry(
     let page = unsafe { page_table.0.get_unchecked(address / PAGE_SIZE) };
     let entry = page.iter().find(|entry| entry.range.last >= address)?;
 
-    (entry.range.start <= address && entry.range.last >= last)
-        .then(|| (&entry.target, address - entry.range.start))
+    if entry.range.start <= address && entry.range.last >= last {
+        let offset = address - entry.range.start;
+
+        match &entry.target {
+            PageTableTarget::ImmutableMemory(bytes) => {
+                // SAFETY: `commit` ensures memory byte entries are the same size as the range they are assigned to
+                Some(FastReadTarget::Immutable(unsafe {
+                    bytes.get_unchecked(offset..offset + length)
+                }))
+            }
+            PageTableTarget::Memory {
+                offset: destination_start,
+                id,
+            } => Some(FastReadTarget::Memory {
+                destination: destination_start + offset,
+                id: *id,
+            }),
+            PageTableTarget::Component { .. } => None,
+        }
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn find_fast_write_target(
+    address: Address,
+    length: usize,
+    width_mask: Address,
+    page_table: &PageTable,
+) -> Option<(MemoryId, Address)> {
+    let last = address.checked_add(length.checked_sub(1)?)?;
+
+    if last > width_mask || address / PAGE_SIZE != last / PAGE_SIZE {
+        return None;
+    }
+
+    // SAFETY: The page is bounded by the width mask, it falls into the table constructed by `commit`
+    let page = unsafe { page_table.0.get_unchecked(address / PAGE_SIZE) };
+    let entry = page.iter().find(|entry| entry.range.last >= address)?;
+
+    if entry.range.start <= address
+        && entry.range.last >= last
+        && let PageTableTarget::Memory {
+            offset: destination_start,
+            id,
+        } = &entry.target
+    {
+        Some((*id, destination_start + (address - entry.range.start)))
+    } else {
+        None
+    }
 }
 
 #[inline]
