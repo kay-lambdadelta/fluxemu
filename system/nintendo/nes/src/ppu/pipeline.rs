@@ -11,7 +11,7 @@ use crate::{
         ATTRIBUTE_BASE_ADDRESS, BACKGROUND_PALETTE_BASE_INDEX, NAMETABLE_BASE_ADDRESS, Ppu,
         SPRITE_PALETTE_BASE_INDEX, TOTAL_SCANLINE_LENGTH,
         color::PpuColorIndex,
-        oam::{OamSprite, SECONDARY_OAM_SIZE, SpriteEvaluationState, SpriteUnit},
+        oam::{OamSprite, SECONDARY_OAM_SIZE, SpriteEvaluationState},
         state::VramAddressPointerContents,
     },
     region::Region,
@@ -160,17 +160,12 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
     fn render_pixel(&mut self) {
         let scanline_position_x = self.state.cycle_counter.x - 1;
 
-        let mut sprite_color_index = None;
-
-        let color_relevant_sprite = self.fetch_potential_sprite();
+        let color_relevant_sprite = self.state.oam.sprite_units.active_pixel();
         let sprite_behind_background = color_relevant_sprite
-            .map(|(sprite, _)| sprite.behind_background)
+            .map(|sprite| sprite.behind_background)
             .unwrap_or(false);
-
-        if let Some((sprite, color_index)) = color_relevant_sprite {
-            sprite_color_index =
-                Some(self.calculate_sprite_color(sprite.palette_index, color_index));
-        }
+        let sprite_color_index = color_relevant_sprite
+            .map(|sprite| self.calculate_sprite_color(sprite.palette_index, sprite.color_index));
 
         let bit_position = 15 - self.state.background.fine_x_scroll;
 
@@ -499,58 +494,24 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
     #[inline]
     fn arm_sprite_counters(&mut self) {
-        for unit in &mut self.state.oam.sprite_units {
-            unit.counting = unit.x_counter != 0;
-        }
+        self.state.oam.sprite_units.arm_counters();
     }
 
     #[inline]
     fn clock_sprite_units(&mut self) {
-        let rendering_enabled = self.rendering_enabled();
-
-        for unit in &mut self.state.oam.sprite_units {
-            if !unit.counting && rendering_enabled {
-                unit.pattern_low <<= 1;
-                unit.pattern_high <<= 1;
-            }
-
-            if unit.x_counter > 0 {
-                unit.x_counter -= 1;
-
-                if unit.x_counter == 0 {
-                    unit.counting = false;
-                }
-            }
-        }
+        self.state.oam.sprite_units.clock(self.rendering_enabled());
     }
 
     #[inline]
     fn sprite_zero_check(&mut self, scanline_position_x: u16, is_background_opaque: bool) {
-        let sprite_zero = self.state.oam.sprite_units[0];
-        let sprite_zero_hit = sprite_zero.is_sprite_zero
-            && calculate_sprite_color_index(&sprite_zero)
-                .is_some_and(|color_index| color_index != 0);
-
         if is_background_opaque
-            && sprite_zero_hit
+            && self.state.oam.sprite_units.sprite_zero_opaque()
             && scanline_position_x != 255
             && self.state.oam.rendering_enabled
             && (self.state.oam.show_leftmost_pixels || scanline_position_x >= 8)
         {
             self.state.oam.sprite_zero_hit = true;
         }
-    }
-
-    fn fetch_potential_sprite(&self) -> Option<(&SpriteUnit, u8)> {
-        self.state.oam.sprite_units.iter().find_map(|sprite| {
-            let color_index = calculate_sprite_color_index(sprite)?;
-
-            if color_index != 0 {
-                Some((sprite, color_index))
-            } else {
-                None
-            }
-        })
     }
 
     #[inline]
@@ -624,13 +585,13 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
                 let pattern_low = self.state.oam.fetched_pattern_table_low;
                 let is_sprite_zero = sprite_index == 0 && self.state.oam.sprite_zero_in_secondary;
 
-                let unit = &mut self.state.oam.sprite_units[sprite_index];
-                unit.x_counter = sprite.position.x;
-                unit.pattern_low = pattern_low;
-                unit.pattern_high = pattern_high;
-                unit.palette_index = sprite.palette_index;
-                unit.behind_background = sprite.behind_background;
-                unit.is_sprite_zero = is_sprite_zero;
+                self.state.oam.sprite_units.load(
+                    sprite_index,
+                    &sprite,
+                    pattern_low,
+                    pattern_high,
+                    is_sprite_zero,
+                );
 
                 self.increment_secondary_oam_address();
             }
@@ -775,16 +736,4 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
         self.read_palette_ram(SPRITE_PALETTE_BASE_INDEX + (palette_index * 4) + color_bits)
     }
-}
-
-#[inline]
-fn calculate_sprite_color_index(sprite: &SpriteUnit) -> Option<u8> {
-    if sprite.counting {
-        return None;
-    }
-
-    let low = (sprite.pattern_low >> 7) & 1;
-    let high = (sprite.pattern_high >> 7) & 1;
-
-    Some((high << 1) | low)
 }

@@ -48,15 +48,104 @@ impl OamSprite {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy)]
-pub struct SpriteUnit {
-    pub x_counter: u8,
-    pub counting: bool,
-    pub pattern_low: u8,
-    pub pattern_high: u8,
+#[derive(Debug, Clone, Copy)]
+pub struct SpritePixel {
     pub palette_index: u8,
+    pub color_index: u8,
     pub behind_background: bool,
-    pub is_sprite_zero: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy)]
+pub struct SpriteUnits {
+    pub x_counters: [u8; 8],
+    pub counting: [bool; 8],
+    pub pattern_low: [u8; 8],
+    pub pattern_high: [u8; 8],
+    pub palette_index: [u8; 8],
+    pub behind_background: [bool; 8],
+    pub sprite_zero: bool,
+}
+
+impl SpriteUnits {
+    #[inline]
+    pub fn arm_counters(&mut self) {
+        for index in 0..8 {
+            self.counting[index] = self.x_counters[index] != 0;
+        }
+    }
+
+    #[inline]
+    pub fn clock(&mut self, rendering_enabled: bool) {
+        if rendering_enabled {
+            for index in 0..8 {
+                let active_mask = if self.counting[index] { 0 } else { 0xff };
+
+                self.pattern_low[index] =
+                    self.pattern_low[index].wrapping_add(self.pattern_low[index] & active_mask);
+                self.pattern_high[index] =
+                    self.pattern_high[index].wrapping_add(self.pattern_high[index] & active_mask);
+            }
+        }
+
+        for index in 0..8 {
+            let became_zero = self.x_counters[index] == 1;
+            self.x_counters[index] = self.x_counters[index].saturating_sub(1);
+            self.counting[index] &= !became_zero;
+        }
+    }
+
+    #[inline]
+    pub fn load(
+        &mut self,
+        index: usize,
+        sprite: &OamSprite,
+        pattern_low: u8,
+        pattern_high: u8,
+        is_sprite_zero: bool,
+    ) {
+        self.x_counters[index] = sprite.position.x;
+        self.pattern_low[index] = pattern_low;
+        self.pattern_high[index] = pattern_high;
+        self.palette_index[index] = sprite.palette_index;
+        self.behind_background[index] = sprite.behind_background;
+
+        if index == 0 {
+            self.sprite_zero = is_sprite_zero;
+        }
+    }
+
+    #[inline]
+    pub fn sprite_zero_opaque(&self) -> bool {
+        self.sprite_zero
+            && !self.counting[0]
+            && ((self.pattern_low[0] | self.pattern_high[0]) & 0x80) != 0
+    }
+
+    #[inline]
+    pub fn active_pixel(&self) -> Option<SpritePixel> {
+        let mut opaque_mask = 0u8;
+
+        for index in 0..8 {
+            let active = !self.counting[index];
+            let opaque = ((self.pattern_low[index] | self.pattern_high[index]) & 0x80) != 0;
+
+            opaque_mask |= u8::from(active && opaque) << index;
+        }
+
+        if opaque_mask == 0 {
+            return None;
+        }
+
+        let index = opaque_mask.trailing_zeros() as usize;
+        let low = self.pattern_low[index] >> 7;
+        let high = self.pattern_high[index] >> 7;
+
+        Some(SpritePixel {
+            palette_index: self.palette_index[index],
+            color_index: (high << 1) | low,
+            behind_background: self.behind_background[index],
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
@@ -80,7 +169,7 @@ pub struct OamState {
     pub bus_latch: u8,
     pub sprite_zero_in_secondary: bool,
     /// Active sprite shift registers and X counters for the current scanline
-    pub sprite_units: [SpriteUnit; 8],
+    pub sprite_units: SpriteUnits,
     pub oam_addr: u8,
     pub sprite_evaluation_state: SpriteEvaluationState,
     pub show_leftmost_pixels: bool,
