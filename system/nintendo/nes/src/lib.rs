@@ -269,8 +269,14 @@ impl<P: Platform> System<P> for Nes {
                     },
                 )?;
 
-                let (machine_builder, _) =
-                    machine_builder.component("apu", ApuConfig { cpu_address_space })?;
+                let (machine_builder, _) = machine_builder.component(
+                    "apu",
+                    ApuConfig::<Ntsc> {
+                        cpu_address_space,
+                        processor: processor.path().clone(),
+                        _phantom: PhantomData,
+                    },
+                )?;
 
                 machine_builder
             }
@@ -294,8 +300,14 @@ impl<P: Platform> System<P> for Nes {
                     },
                 )?;
 
-                let (machine_builder, _) =
-                    machine_builder.component("apu", ApuConfig { cpu_address_space })?;
+                let (machine_builder, _) = machine_builder.component(
+                    "apu",
+                    ApuConfig::<Pal> {
+                        cpu_address_space,
+                        processor: processor.path().clone(),
+                        _phantom: PhantomData,
+                    },
+                )?;
 
                 machine_builder
             }

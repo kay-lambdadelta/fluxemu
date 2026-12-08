@@ -13,6 +13,8 @@ use crate::ppu::composite::{CompositeParams, build_palette};
 pub struct Ntsc;
 
 impl Region for Ntsc {
+    const APU_FRAME_COUNTER_4_STEP_PERIOD: u16 = 29830;
+    const APU_FRAME_COUNTER_5_STEP_PERIOD: u16 = 37282;
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = 12;
     const DISPLAYED_SCANLINES: Range<u16> = 8..232;

@@ -13,6 +13,8 @@ use crate::ppu::composite::{CompositeParams, build_palette};
 pub struct Pal;
 
 impl Region for Pal {
+    const APU_FRAME_COUNTER_4_STEP_PERIOD: u16 = 33254;
+    const APU_FRAME_COUNTER_5_STEP_PERIOD: u16 = 41566;
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = 16;
     const DISPLAYED_SCANLINES: Range<u16> = 0..240;

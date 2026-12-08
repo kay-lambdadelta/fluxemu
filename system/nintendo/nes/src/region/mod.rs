@@ -22,6 +22,8 @@ pub trait Region: Send + Sync + Debug + 'static {
     const PPU_CLOCK_DIVISOR: u8;
     const CPU_CLOCK_DIVISOR: u8;
     const M2_DUTY_CYCLE: Phi2DutyCycle;
+    const APU_FRAME_COUNTER_4_STEP_PERIOD: u16;
+    const APU_FRAME_COUNTER_5_STEP_PERIOD: u16;
     const DISPLAYED_SCANLINES: Range<u16>;
 
     fn master_period() -> Period;
@@ -33,6 +35,7 @@ pub trait Region: Send + Sync + Debug + 'static {
     fn ppu_period() -> Period {
         Self::master_period() * u128::from(Self::PPU_CLOCK_DIVISOR)
     }
+
     fn pixel_aspect_ratio() -> Ratio<u32>;
     fn generate_palette() -> [[Srgb<u8>; 64]; 8];
 }

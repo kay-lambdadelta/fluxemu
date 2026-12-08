@@ -1,7 +1,7 @@
 use fluxemu_runtime::memory::Address;
 use serde::{Deserialize, Serialize};
 
-use crate::apu::Apu;
+use crate::{apu::Apu, region::Region};
 
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 pub struct Sweep {
@@ -23,7 +23,7 @@ pub struct PulseChannel {
     pub enabled: bool,
 }
 
-impl Apu {
+impl<R: Region> Apu<R> {
     pub(super) fn pulse_write(&mut self, index: u8, position: Address, byte: u8) {
         let pulse_channel = &mut self.state.pulse_channels[index as usize];
 
