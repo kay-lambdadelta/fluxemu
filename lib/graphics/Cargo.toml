@@ -12,6 +12,7 @@ fluxemu-math = { workspace = true }
 nalgebra = { workspace = true }
 palette = { workspace = true }
 rayon = { workspace = true }
+sealed = { workspace = true }
 serde = { workspace = true }
 strum = { workspace = true }
 wgpu = { workspace = true, optional = true }

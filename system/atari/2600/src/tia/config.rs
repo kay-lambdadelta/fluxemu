@@ -107,11 +107,8 @@ impl<R: Region, P: Platform> ComponentConfig<P> for TiaConfig<R> {
             ),
         );
 
-        let staging_buffer = Texture::from_value(
-            VISIBLE_SCANLINE_LENGTH as usize,
-            R::TOTAL_SCANLINES as usize,
-            BLACK.into(),
-        );
+        let staging_buffer =
+            Texture::from_value_with_layout(R::FramebufferLayout::default(), BLACK.into());
 
         Ok(Tia {
             backend: None,

@@ -3,12 +3,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use fluxemu_graphics::texture::{CopyMode, CowTexture, OwnedTexture, RefTexture};
+use fluxemu_graphics::texture::{CopyMode, CowTexture, OwnedDynamicTexture, RefTexture};
 
 const MAX_POOLED_BUFFERS: usize = 4;
 
 pub struct StagingPool<T> {
-    buffers: Arc<Mutex<Vec<OwnedTexture<T>>>>,
+    buffers: Arc<Mutex<Vec<OwnedDynamicTexture<T>>>>,
 }
 
 impl<T> Clone for StagingPool<T> {
@@ -36,7 +36,7 @@ impl<T> Debug for StagingPool<T> {
 }
 
 impl<T: Clone> StagingPool<T> {
-    pub fn copy(&self, source: RefTexture<'_, T>) -> OwnedTexture<T> {
+    pub fn copy(&self, source: RefTexture<'_, T>) -> OwnedDynamicTexture<T> {
         let reused = {
             let mut buffers = self.buffers.lock().unwrap();
 
@@ -56,7 +56,7 @@ impl<T: Clone> StagingPool<T> {
         }
     }
 
-    pub fn recycle(&self, buffer: OwnedTexture<T>) {
+    pub fn recycle(&self, buffer: OwnedDynamicTexture<T>) {
         let mut buffers = self.buffers.lock().unwrap();
 
         if buffers.len() < MAX_POOLED_BUFFERS {

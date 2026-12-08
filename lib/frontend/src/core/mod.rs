@@ -10,7 +10,7 @@ use fluxemu_environment::Environment;
 use fluxemu_graphics::{
     api::{GraphicsApi, software::Software},
     shader::ShaderSource,
-    texture::{CopyMode, OwnedTexture},
+    texture::{CopyMode, OwnedDynamicTexture},
 };
 use fluxemu_input::host::HostInputDeviceInstanceId;
 use fluxemu_platform::MaybeSend;
@@ -577,7 +577,7 @@ impl<P: Platform> FrontendCore<P> {
         next_free_slot(&self.slot_directory(kind)?, kind)
     }
 
-    pub fn slot_screenshot(&self, slot: u8) -> Option<OwnedTexture<Srgba<u8>>> {
+    pub fn slot_screenshot(&self, slot: u8) -> Option<OwnedDynamicTexture<Srgba<u8>>> {
         snapshot::read_screenshot(&self.slot_directory(SlotKind::Snapshot)?, slot)
     }
 
@@ -612,7 +612,7 @@ impl<P: Platform> FrontendCore<P> {
                     let screenshot =
                         screenshot.view(display_rectangle.x_range(), display_rectangle.y_range());
 
-                    let mut cropped = OwnedTexture::from_value(
+                    let mut cropped = OwnedDynamicTexture::from_value(
                         screenshot.width(),
                         screenshot.height(),
                         BLACK.into(),
@@ -746,12 +746,13 @@ impl<P: Platform> FrontendCore<P> {
 }
 
 impl<P: Platform<GraphicsApi = Software>> FrontendCore<P> {
-    pub fn capture_framebuffer(&self) -> Option<(OwnedTexture<Srgba<u8>>, Vector2<f32>)> {
+    pub fn capture_framebuffer(&self) -> Option<(OwnedDynamicTexture<Srgba<u8>>, Vector2<f32>)> {
         self.read_framebuffer(|framebuffer, display_geometry| {
             let display_rectangle = display_geometry.resolve_display_rectangle(framebuffer);
             let view = framebuffer.view(display_rectangle.x_range(), display_rectangle.y_range());
 
-            let mut captured = OwnedTexture::from_value(view.width(), view.height(), BLACK.into());
+            let mut captured =
+                OwnedDynamicTexture::from_value(view.width(), view.height(), BLACK.into());
             captured.copy_from(view, CopyMode::Nearest);
 
             (captured, display_geometry.display_size(framebuffer))

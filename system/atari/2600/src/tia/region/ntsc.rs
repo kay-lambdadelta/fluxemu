@@ -1,11 +1,12 @@
 use std::{ops::Range, sync::LazyLock};
 
+use fluxemu_graphics::texture::Fixed;
 use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use nalgebra::SMatrix;
 use palette::{FromColor, Hsl, Srgb};
 
 use super::Region;
-use crate::tia::color::TiaColor;
+use crate::tia::{VISIBLE_SCANLINE_LENGTH, color::TiaColor};
 
 // FIXME: Truly the worst math in this repository
 
@@ -54,6 +55,8 @@ static COLOR_PALETTE: LazyLock<SMatrix<Srgb<u8>, 16, 8>> = LazyLock::new(|| {
 pub struct Ntsc;
 
 impl Region for Ntsc {
+    type FramebufferLayout = Fixed<{ VISIBLE_SCANLINE_LENGTH as usize }, 262>;
+
     const DISPLAYED_SCANLINES: Range<u16> = 22..250;
     const TOTAL_SCANLINES: u16 = 262;
 

@@ -5,7 +5,7 @@ use std::{
 };
 
 use color::TiaColor;
-use fluxemu_graphics::{api::GraphicsApi, texture::OwnedTexture};
+use fluxemu_graphics::{api::GraphicsApi, texture::Texture};
 use fluxemu_runtime::{
     ComponentPath, ResourcePath, RuntimeHandle,
     component::{Component, ComponentHandle},
@@ -125,7 +125,7 @@ pub(crate) struct State {
 #[derive(Debug)]
 pub(crate) struct Tia<R: Region, G: GraphicsApi> {
     state: State,
-    staging_buffer: OwnedTexture<Srgba<u8>>,
+    staging_buffer: Texture<Box<[Srgba<u8>]>, R::FramebufferLayout>,
     backend: Option<DisplayBackend<G>>,
     cpu_path: ComponentPath,
     joystick: ComponentHandle<Joystick>,

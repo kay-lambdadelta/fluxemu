@@ -1,14 +1,17 @@
 use std::ops::Range;
 
+use fluxemu_graphics::texture::Fixed;
 use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 
 use super::Region;
-use crate::tia::color::TiaColor;
+use crate::tia::{VISIBLE_SCANLINE_LENGTH, color::TiaColor};
 
 #[derive(Debug)]
 pub struct Pal;
 
 impl Region for Pal {
+    type FramebufferLayout = Fixed<{ VISIBLE_SCANLINE_LENGTH as usize }, 312>;
+
     const DISPLAYED_SCANLINES: Range<u16> = 25..299;
     const TOTAL_SCANLINES: u16 = 312;
 

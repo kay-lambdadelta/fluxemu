@@ -10,7 +10,9 @@ use fluxemu_frontend::graphics::{DisplayContext, GraphicsRuntime};
 use fluxemu_graphics::{
     api::{GraphicsApi, software::Software},
     shader::ShaderSource,
-    texture::{AsViewTexture, AsViewTextureMut, CopyMode, CowTexture, OwnedTexture, RefMutTexture},
+    texture::{
+        AsViewTexture, AsViewTextureMut, CopyMode, CowTexture, OwnedDynamicTexture, RefMutTexture,
+    },
 };
 use fluxemu_math::rectangle::Rectangle;
 use fluxemu_runtime::graphics::GraphicsRequirements;
@@ -19,11 +21,11 @@ use palette::{Srgb, Srgba, named::BLACK};
 use crate::rendering::EguiCapableGraphicsRuntime;
 
 pub struct FramebufferCallback<P> {
-    framebuffer: OwnedTexture<P>,
+    framebuffer: OwnedDynamicTexture<P>,
 }
 
 impl<P> FramebufferCallback<P> {
-    pub fn new(framebuffer: OwnedTexture<P>) -> Self {
+    pub fn new(framebuffer: OwnedDynamicTexture<P>) -> Self {
         Self { framebuffer }
     }
 }
@@ -137,7 +139,7 @@ impl<D: SoftwareCompatibleDisplayContext> EguiCapableGraphicsRuntime
         let framebuffer =
             framebuffer.view(display_rectangle.x_range(), display_rectangle.y_range());
 
-        let mut converted_framebuffer = OwnedTexture::<D::Pixel>::from_value(
+        let mut converted_framebuffer = OwnedDynamicTexture::<D::Pixel>::from_value(
             framebuffer.width(),
             framebuffer.height(),
             Srgba::from(BLACK).into(),

@@ -13,81 +13,72 @@ use rayon::{
 };
 use serde::{Deserialize, Serialize};
 
-pub type OwnedTexture<T> = Texture<Box<[T]>>;
+pub mod layout;
+
+pub use layout::{Dynamic, Fixed, Layout};
+
+pub type OwnedDynamicTexture<T> = Texture<Box<[T]>>;
+pub type OwnedFixedTexture<T, const WIDTH: usize, const HEIGHT: usize> =
+    Texture<Box<[T]>, Fixed<WIDTH, HEIGHT>>;
 pub type RefTexture<'a, T> = Texture<&'a [T]>;
 pub type RefMutTexture<'a, T> = Texture<&'a mut [T]>;
 pub type CowTexture<'a, T> = Texture<Cow<'a, [T]>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
-    try_from = "RawTexture<STORAGE>",
-    bound(deserialize = "STORAGE: Deserialize<'de>")
+    try_from = "RawTexture<STORAGE, LAYOUT>",
+    bound(
+        serialize = "STORAGE: Serialize, LAYOUT: Serialize",
+        deserialize = "STORAGE: Deserialize<'de>, LAYOUT: Deserialize<'de>"
+    )
 )]
-pub struct Texture<STORAGE: Storage> {
-    // Subview within the storage's absolute coordinates this texture represents
-    view: Rectangle<usize>,
-    // The size of texture the storage represents
-    storage_size: Vector2<usize>,
+pub struct Texture<STORAGE: Storage, LAYOUT: Layout = Dynamic> {
+    layout: LAYOUT,
     // The storage backing this texture
     storage: STORAGE,
 }
 
 #[derive(Deserialize)]
 #[serde(rename = "Texture")]
-struct RawTexture<STORAGE> {
-    view: Rectangle<usize>,
-    storage_size: Vector2<usize>,
+struct RawTexture<STORAGE, LAYOUT> {
+    layout: LAYOUT,
     storage: STORAGE,
 }
 
-impl<STORAGE: Storage> TryFrom<RawTexture<STORAGE>> for Texture<STORAGE> {
+impl<STORAGE: Storage, LAYOUT: Layout> TryFrom<RawTexture<STORAGE, LAYOUT>>
+    for Texture<STORAGE, LAYOUT>
+{
     type Error = &'static str;
 
-    fn try_from(raw: RawTexture<STORAGE>) -> Result<Self, Self::Error> {
-        let expected_len = raw
-            .storage_size
-            .x
-            .checked_mul(raw.storage_size.y)
-            .ok_or("texture storage_size overflows usize")?;
-
-        if raw.storage.len() != expected_len {
-            return Err("texture storage length does not match storage_size");
-        }
-
-        if !raw.view.is_valid()
-            || raw.view.max.x > raw.storage_size.x
-            || raw.view.max.y > raw.storage_size.y
-        {
-            return Err("texture view is out of bounds for storage_size");
-        }
+    fn try_from(raw: RawTexture<STORAGE, LAYOUT>) -> Result<Self, Self::Error> {
+        raw.layout.validate(raw.storage.len())?;
 
         Ok(Self {
-            view: raw.view,
-            storage_size: raw.storage_size,
+            layout: raw.layout,
             storage: raw.storage,
         })
     }
 }
 
-impl<STORAGE: Storage> Texture<STORAGE> {
-    /// Create a new [`Texture`] with the given dimensions and the default pixel value.
+impl<STORAGE: Storage> Texture<STORAGE, Dynamic> {
+    /// Create a new [`Texture`] with the given dimensions and the default pixel value
     #[inline]
     pub fn new(width: usize, height: usize) -> Self
     where
         STORAGE: FromIterator<STORAGE::Pixel>,
         STORAGE::Pixel: Default,
     {
-        Self::from_fn(width, height, |_| <STORAGE as Storage>::Pixel::default())
+        Self::new_with_layout(Dynamic::full(width, height))
     }
 
-    /// Create a new [`Texture`] with the given dimensions and a given pixel value.
+    /// Create a new [`Texture`] with the given dimensions and a given pixel value
     #[inline]
     pub fn from_value(width: usize, height: usize, data: STORAGE::Pixel) -> Self
     where
         STORAGE: FromIterator<STORAGE::Pixel>,
         STORAGE::Pixel: Clone,
     {
-        Self::from_fn(width, height, |_| data.clone())
+        Self::from_value_with_layout(Dynamic::full(width, height), data)
     }
 
     /// Create a new [`Texture`] with the given dimensions and contents produced by the function
@@ -95,37 +86,91 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     pub fn from_fn(
         width: usize,
         height: usize,
-        mut producer: impl FnMut(Point2<usize>) -> STORAGE::Pixel,
+        producer: impl FnMut(Point2<usize>) -> STORAGE::Pixel,
     ) -> Self
     where
         STORAGE: FromIterator<STORAGE::Pixel>,
     {
-        let len = width * height;
-        let storage = (0..len)
-            .map(|i| producer(Point2::new(i % width, i / width)))
-            .collect();
-
-        Self::from_storage(width, height, storage)
+        Self::from_fn_with_layout(Dynamic::full(width, height), producer)
     }
 
     /// Create a new [`Texture`] by wrapping existing storage
     #[inline]
     pub fn from_storage(width: usize, height: usize, storage: STORAGE) -> Self {
-        let expected_len = width
-            .checked_mul(height)
+        Self::from_storage_with_layout(Dynamic::full(width, height), storage)
+    }
+
+    /// Produce a same sized or smaller view taking this texture's storage
+    #[inline]
+    pub fn view_owned(self, x: impl RangeBounds<usize>, y: impl RangeBounds<usize>) -> Self {
+        let (x0, x1) = resolve_range(x, self.width());
+        let (y0, y1) = resolve_range(y, self.height());
+
+        let view = self.layout.view();
+        let start = Point2::new(view.min.x + x0, view.min.y + y0);
+        let end = Point2::new(view.min.x + x1, view.min.y + y1);
+
+        Texture {
+            storage: self.storage,
+            layout: Dynamic {
+                view: Rectangle::from_min_and_max(start, end),
+                storage_size: self.layout.storage_size(),
+            },
+        }
+    }
+}
+
+impl<STORAGE: Storage, LAYOUT: Layout> Texture<STORAGE, LAYOUT> {
+    /// Create a new [`Texture`] with the given layout and the default pixel value
+    #[inline]
+    pub fn new_with_layout(layout: LAYOUT) -> Self
+    where
+        STORAGE: FromIterator<STORAGE::Pixel>,
+        STORAGE::Pixel: Default,
+    {
+        Self::from_fn_with_layout(layout, |_| <STORAGE as Storage>::Pixel::default())
+    }
+
+    /// Create a new [`Texture`] with the given layout and a given pixel value
+    #[inline]
+    pub fn from_value_with_layout(layout: LAYOUT, data: STORAGE::Pixel) -> Self
+    where
+        STORAGE: FromIterator<STORAGE::Pixel>,
+        STORAGE::Pixel: Clone,
+    {
+        Self::from_fn_with_layout(layout, |_| data.clone())
+    }
+
+    /// Create a new [`Texture`] with the given layout and contents produced by the function
+    #[inline]
+    pub fn from_fn_with_layout(
+        layout: LAYOUT,
+        mut producer: impl FnMut(Point2<usize>) -> STORAGE::Pixel,
+    ) -> Self
+    where
+        STORAGE: FromIterator<STORAGE::Pixel>,
+    {
+        let storage_size = layout.storage_size();
+        let len = storage_size
+            .x
+            .checked_mul(storage_size.y)
             .expect("Texture dimensions overflow");
 
-        assert_eq!(
-            storage.len(),
-            expected_len,
-            "Length of passed in storage does not agree with dimensions"
-        );
+        let storage = (0..len)
+            .map(|i| producer(Point2::new(i % storage_size.x, i / storage_size.x)))
+            .collect();
 
-        Self {
-            storage_size: Vector2::new(width, height),
-            view: Rectangle::from_size(Vector2::new(width, height)),
-            storage,
-        }
+        Self::from_storage_with_layout(layout, storage)
+    }
+
+    /// Create a new [`Texture`] by wrapping existing storage with the given layout
+    #[inline]
+    pub fn from_storage_with_layout(layout: LAYOUT, storage: STORAGE) -> Self {
+        layout
+            .validate(storage.len())
+            .expect("Length of passed in storage does not agree with layout");
+
+        Self { layout, storage }
     }
 
     /// Index the texture without bounds checking
@@ -140,7 +185,7 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         debug_assert!(point.x < self.width());
         debug_assert!(point.y < self.height());
 
-        let index = (self.view.min.y + point.y) * self.storage_size.x + (self.view.min.x + point.x);
+        let index = self.layout.linear_index(point);
 
         debug_assert!(index < self.storage.len());
 
@@ -165,7 +210,7 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         debug_assert!(point.x < self.width());
         debug_assert!(point.y < self.height());
 
-        let index = (self.view.min.y + point.y) * self.storage_size.x + (self.view.min.x + point.x);
+        let index = self.layout.linear_index(point);
 
         debug_assert!(index < self.storage.len());
 
@@ -175,13 +220,13 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     /// Get the width of the texture (or the view, if applicable)
     #[inline]
     pub fn width(&self) -> usize {
-        self.view.width()
+        self.layout.width()
     }
 
     /// Get the height of the texture (or the view, if applicable)
     #[inline]
     pub fn height(&self) -> usize {
-        self.view.height()
+        self.layout.height()
     }
 
     /// Get the size of the texture (or the view, if applicable)
@@ -200,13 +245,16 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         let (x0, x1) = resolve_range(x, self.width());
         let (y0, y1) = resolve_range(y, self.height());
 
-        let start = Point2::new(self.view.min.x + x0, self.view.min.y + y0);
-        let end = Point2::new(self.view.min.x + x1, self.view.min.y + y1);
+        let view = self.layout.view();
+        let start = Point2::new(view.min.x + x0, view.min.y + y0);
+        let end = Point2::new(view.min.x + x1, view.min.y + y1);
 
         Texture {
             storage: &self.storage,
-            view: Rectangle::from_min_and_max(start, end),
-            storage_size: self.storage_size,
+            layout: Dynamic {
+                view: Rectangle::from_min_and_max(start, end),
+                storage_size: self.layout.storage_size(),
+            },
         }
     }
 
@@ -223,29 +271,16 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         let (x0, x1) = resolve_range(x, self.width());
         let (y0, y1) = resolve_range(y, self.height());
 
-        let start = Point2::new(self.view.min.x + x0, self.view.min.y + y0);
-        let end = Point2::new(self.view.min.x + x1, self.view.min.y + y1);
+        let view = self.layout.view();
+        let start = Point2::new(view.min.x + x0, view.min.y + y0);
+        let end = Point2::new(view.min.x + x1, view.min.y + y1);
 
         Texture {
             storage: &mut self.storage,
-            view: Rectangle::from_min_and_max(start, end),
-            storage_size: self.storage_size,
-        }
-    }
-
-    /// Produce a same sized or smaller view taking this texture's storage
-    #[inline]
-    pub fn view_owned(self, x: impl RangeBounds<usize>, y: impl RangeBounds<usize>) -> Self {
-        let (x0, x1) = resolve_range(x, self.width());
-        let (y0, y1) = resolve_range(y, self.height());
-
-        let start = Point2::new(self.view.min.x + x0, self.view.min.y + y0);
-        let end = Point2::new(self.view.min.x + x1, self.view.min.y + y1);
-
-        Texture {
-            storage: self.storage,
-            view: Rectangle::from_min_and_max(start, end),
-            storage_size: self.storage_size,
+            layout: Dynamic {
+                view: Rectangle::from_min_and_max(start, end),
+                storage_size: self.layout.storage_size(),
+            },
         }
     }
 
@@ -272,7 +307,7 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         let other = other.as_view();
 
         if self.size() == other.size() {
-            if self.storage_size == other.storage_size {
+            if self.layout.storage_size() == other.layout.storage_size() {
                 for (index, pixel) in other.storage.iter().enumerate() {
                     self.storage[index] = map(pixel.clone());
                 }
@@ -365,20 +400,23 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         STORAGE: StorageMut,
         STORAGE::Pixel: Clone,
     {
+        let view = self.layout.view();
+        let storage_size = self.layout.storage_size();
+
         // Each branch is a less efficient way of filling the texture
-        if self.view.min == Point2::new(0, 0) && self.storage_size == self.view.size() {
+        if view.min == Point2::new(0, 0) && storage_size == view.size() {
             // The view on the storage is wholly overlapping the storage
             self.storage.fill(value);
-        } else if self.view.width() == self.storage_size.x {
+        } else if view.width() == storage_size.x {
             // This is a single contiguous memory block
             let range = RangeInclusive::from_start_and_length(
-                self.view.min.y * self.storage_size.x,
-                self.view.width() * self.view.height(),
+                view.min.y * storage_size.x,
+                view.width() * view.height(),
             );
 
             self.storage[range].fill(value)
         } else {
-            // Fall back onto filling the texture row by row.
+            // Fall back onto filling the texture row by row
             for row in self.rows_mut() {
                 row.fill(value.clone());
             }
@@ -387,10 +425,10 @@ impl<STORAGE: Storage> Texture<STORAGE> {
 
     #[inline]
     pub fn rows(&self) -> impl Iterator<Item = &[STORAGE::Pixel]> {
-        let view = self.view;
+        let view = self.layout.view();
 
         self.storage
-            .chunks_exact(self.storage_size.x)
+            .chunks_exact(self.layout.storage_size().x)
             .skip(view.min.y)
             .take(view.height())
             .map(move |row| &row[view.min.x..view.min.x + view.width()])
@@ -401,10 +439,10 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     where
         STORAGE: StorageMut,
     {
-        let view = self.view;
+        let view = self.layout.view();
 
         self.storage
-            .chunks_exact_mut(self.storage_size.x)
+            .chunks_exact_mut(self.layout.storage_size().x)
             .skip(view.min.y)
             .take(view.height())
             .map(move |row| &mut row[view.min.x..view.min.x + view.width()])
@@ -416,10 +454,10 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     where
         STORAGE::Pixel: Send + Sync,
     {
-        let view = self.view;
+        let view = self.layout.view();
 
         self.storage
-            .par_chunks_exact(self.storage_size.x)
+            .par_chunks_exact(self.layout.storage_size().x)
             .skip(view.min.y)
             .take(view.height())
             .map(move |row| &row[view.min.x..view.min.x + view.width()])
@@ -432,10 +470,10 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         STORAGE: StorageMut,
         STORAGE::Pixel: Send + Sync,
     {
-        let view = self.view;
+        let view = self.layout.view();
 
         self.storage
-            .par_chunks_exact_mut(self.storage_size.x)
+            .par_chunks_exact_mut(self.layout.storage_size().x)
             .skip(view.min.y)
             .take(view.height())
             .map(move |row| &mut row[view.min.x..view.min.x + view.width()])
@@ -486,10 +524,13 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     /// Returns `None` if the texture is not contiguous in memory.
     #[inline]
     pub fn as_slice(&self) -> Option<&[STORAGE::Pixel]> {
-        if self.storage_size.x == self.view.width() {
+        let view = self.layout.view();
+        let storage_size = self.layout.storage_size();
+
+        if storage_size.x == view.width() {
             let slice = &self.storage[RangeInclusive::from_start_and_length(
-                self.view.min.y * self.storage_size.x,
-                self.view.width() * self.view.height(),
+                view.min.y * storage_size.x,
+                view.width() * view.height(),
             )];
 
             Some(slice)
@@ -506,10 +547,13 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     where
         STORAGE: StorageMut,
     {
-        if self.storage_size.x == self.view.width() {
+        let view = self.layout.view();
+        let storage_size = self.layout.storage_size();
+
+        if storage_size.x == view.width() {
             let slice = &mut self.storage[RangeInclusive::from_start_and_length(
-                self.view.min.y * self.storage_size.x,
-                self.view.width() * self.view.height(),
+                view.min.y * storage_size.x,
+                view.width() * view.height(),
             )];
 
             Some(slice)
@@ -533,22 +577,21 @@ impl<STORAGE: Storage> Texture<STORAGE> {
 
     /// Form a view of this texture with a different pixel type of compatible layout
     #[inline]
-    pub fn cast<T2: NoUninit + AnyBitPattern>(&self) -> Texture<&[T2]>
+    pub fn cast<T2: NoUninit + AnyBitPattern>(&self) -> Texture<&[T2], LAYOUT>
     where
         STORAGE::Pixel: NoUninit + AnyBitPattern,
     {
         assert_eq!(size_of::<STORAGE::Pixel>(), size_of::<T2>());
 
         Texture {
-            storage_size: self.storage_size,
-            view: self.view,
+            layout: self.layout,
             storage: bytemuck::cast_slice(&self.storage),
         }
     }
 
-    /// From a mutable view of this texture with a different pixel type of compatible layout
+    /// Form a mutable view of this texture with a different pixel type of compatible layout
     #[inline]
-    pub fn cast_mut<T2: NoUninit + AnyBitPattern>(&mut self) -> Texture<&mut [T2]>
+    pub fn cast_mut<T2: NoUninit + AnyBitPattern>(&mut self) -> Texture<&mut [T2], LAYOUT>
     where
         STORAGE: StorageMut,
         STORAGE::Pixel: NoUninit + AnyBitPattern,
@@ -556,8 +599,7 @@ impl<STORAGE: Storage> Texture<STORAGE> {
         assert_eq!(size_of::<STORAGE::Pixel>(), size_of::<T2>());
 
         Texture {
-            storage_size: self.storage_size,
-            view: self.view,
+            layout: self.layout,
             storage: bytemuck::cast_slice_mut(&mut self.storage),
         }
     }
@@ -565,7 +607,7 @@ impl<STORAGE: Storage> Texture<STORAGE> {
     // Returns the view rectangle of this texture in absolute coordinates
     #[inline]
     pub fn view_rect(&self) -> Rectangle<usize> {
-        self.view
+        self.layout.view()
     }
 }
 
@@ -574,27 +616,33 @@ impl<'a, T> RefTexture<'a, T> {
     pub fn split_rows(self, row: usize) -> (Texture<&'a [T]>, Texture<&'a [T]>) {
         assert!(row <= self.height());
 
-        let global_split_row = self.view.min.y + row;
-        let split_index = global_split_row * self.storage_size.x;
+        let view = self.layout.view();
+        let storage_size = self.layout.storage_size();
+        let global_split_row = view.min.y + row;
+        let split_index = global_split_row * storage_size.x;
 
         let (top_storage, bottom_storage) = self.storage.split_at(split_index);
 
         let top = Texture {
             storage: top_storage,
-            storage_size: self.storage_size,
-            view: Rectangle::from_min_and_max(
-                self.view.min,
-                Point2::new(self.view.max.x, global_split_row),
-            ),
+            layout: Dynamic {
+                storage_size,
+                view: Rectangle::from_min_and_max(
+                    view.min,
+                    Point2::new(view.max.x, global_split_row),
+                ),
+            },
         };
 
         let bottom = Texture {
             storage: bottom_storage,
-            storage_size: self.storage_size,
-            view: Rectangle::from_min_and_max(
-                Point2::new(self.view.min.x, 0),
-                Point2::new(self.view.max.x, self.view.max.y - global_split_row),
-            ),
+            layout: Dynamic {
+                storage_size,
+                view: Rectangle::from_min_and_max(
+                    Point2::new(view.min.x, 0),
+                    Point2::new(view.max.x, view.max.y - global_split_row),
+                ),
+            },
         };
 
         (top, bottom)
@@ -625,27 +673,33 @@ impl<'a, T> RefMutTexture<'a, T> {
     pub fn split_rows_mut(self, row: usize) -> (RefMutTexture<'a, T>, RefMutTexture<'a, T>) {
         assert!(row <= self.height());
 
-        let global_split_row = self.view.min.y + row;
-        let split_index = global_split_row * self.storage_size.x;
+        let view = self.layout.view();
+        let storage_size = self.layout.storage_size();
+        let global_split_row = view.min.y + row;
+        let split_index = global_split_row * storage_size.x;
 
         let (top_storage, bottom_storage) = self.storage.split_at_mut(split_index);
 
         let top = Texture {
             storage: top_storage,
-            storage_size: self.storage_size,
-            view: Rectangle::from_min_and_max(
-                self.view.min,
-                Point2::new(self.view.max.x, global_split_row),
-            ),
+            layout: Dynamic {
+                storage_size,
+                view: Rectangle::from_min_and_max(
+                    view.min,
+                    Point2::new(view.max.x, global_split_row),
+                ),
+            },
         };
 
         let bottom = Texture {
             storage: bottom_storage,
-            storage_size: self.storage_size,
-            view: Rectangle::from_min_and_max(
-                Point2::new(self.view.min.x, 0),
-                Point2::new(self.view.max.x, self.view.max.y - global_split_row),
-            ),
+            layout: Dynamic {
+                storage_size,
+                view: Rectangle::from_min_and_max(
+                    Point2::new(view.min.x, 0),
+                    Point2::new(view.max.x, view.max.y - global_split_row),
+                ),
+            },
         };
 
         (top, bottom)
@@ -671,28 +725,29 @@ impl<'a, T> RefMutTexture<'a, T> {
     }
 }
 
-impl<T> OwnedTexture<T> {
+impl<T, LAYOUT: Layout> Texture<Box<[T]>, LAYOUT> {
     #[inline]
-    pub fn cast_owned<T2: NoUninit + AnyBitPattern>(self) -> OwnedTexture<T2>
+    pub fn cast_owned<T2: NoUninit + AnyBitPattern>(self) -> Texture<Box<[T2]>, LAYOUT>
     where
         T: NoUninit + AnyBitPattern,
     {
         const {
             assert!(
                 size_of::<T>() == size_of::<T2>(),
-                "Cannot cast OwnedTexture between pixel types of different sizes"
+                "Cannot cast OwnedDynamicTexture between pixel types of different sizes"
             );
         }
 
         Texture {
-            storage_size: self.storage_size,
-            view: self.view,
+            layout: self.layout,
             storage: bytemuck::cast_slice_box(self.storage),
         }
     }
 }
 
-impl<STORAGE: Storage, P: Into<Point2<usize>>> Index<P> for Texture<STORAGE> {
+impl<STORAGE: Storage, LAYOUT: Layout, P: Into<Point2<usize>>> Index<P>
+    for Texture<STORAGE, LAYOUT>
+{
     type Output = STORAGE::Pixel;
 
     #[inline]
@@ -706,7 +761,9 @@ impl<STORAGE: Storage, P: Into<Point2<usize>>> Index<P> for Texture<STORAGE> {
     }
 }
 
-impl<STORAGE: StorageMut, P: Into<Point2<usize>>> IndexMut<P> for Texture<STORAGE> {
+impl<STORAGE: StorageMut, LAYOUT: Layout, P: Into<Point2<usize>>> IndexMut<P>
+    for Texture<STORAGE, LAYOUT>
+{
     #[inline]
     fn index_mut(&mut self, point: P) -> &mut Self::Output {
         let point = point.into();
@@ -722,29 +779,26 @@ impl<'a, T: Clone> From<RefTexture<'a, T>> for CowTexture<'a, T> {
     #[inline]
     fn from(texture: RefTexture<'a, T>) -> Self {
         Texture {
-            view: texture.view,
-            storage_size: texture.storage_size,
+            layout: texture.layout,
             storage: Cow::Borrowed(texture.storage),
         }
     }
 }
 
-impl<T: Clone> From<OwnedTexture<T>> for CowTexture<'_, T> {
+impl<T: Clone> From<OwnedDynamicTexture<T>> for CowTexture<'_, T> {
     #[inline]
-    fn from(texture: OwnedTexture<T>) -> Self {
+    fn from(texture: OwnedDynamicTexture<T>) -> Self {
         Texture {
-            view: texture.view,
-            storage_size: texture.storage_size,
+            layout: texture.layout,
             storage: Cow::Owned(texture.storage.into()),
         }
     }
 }
 
 impl<T: Clone> CowTexture<'_, T> {
-    pub fn into_owned(self) -> OwnedTexture<T> {
+    pub fn into_owned(self) -> OwnedDynamicTexture<T> {
         Texture {
-            view: self.view,
-            storage_size: self.storage_size,
+            layout: self.layout,
             storage: self.storage.into_owned().into_boxed_slice(),
         }
     }
@@ -784,19 +838,23 @@ pub enum CopyMode {
 pub trait AsViewTexture<P> {
     fn as_view(&self) -> RefTexture<'_, P>;
 }
-impl<P, STORAGE: Storage<Pixel = P>> AsViewTexture<P> for Texture<STORAGE> {
+impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P> for Texture<STORAGE, LAYOUT> {
     #[inline]
     fn as_view(&self) -> RefTexture<'_, P> {
         self.view(.., ..)
     }
 }
-impl<P, STORAGE: Storage<Pixel = P>> AsViewTexture<P> for &Texture<STORAGE> {
+impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P>
+    for &Texture<STORAGE, LAYOUT>
+{
     #[inline]
     fn as_view(&self) -> RefTexture<'_, P> {
         self.view(.., ..)
     }
 }
-impl<P, STORAGE: Storage<Pixel = P>> AsViewTexture<P> for &mut Texture<STORAGE> {
+impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P>
+    for &mut Texture<STORAGE, LAYOUT>
+{
     #[inline]
     fn as_view(&self) -> RefTexture<'_, P> {
         self.view(.., ..)
@@ -806,13 +864,17 @@ impl<P, STORAGE: Storage<Pixel = P>> AsViewTexture<P> for &mut Texture<STORAGE> 
 pub trait AsViewTextureMut<P>: AsViewTexture<P> {
     fn as_view_mut(&mut self) -> RefMutTexture<'_, P>;
 }
-impl<P, STORAGE: StorageMut<Pixel = P>> AsViewTextureMut<P> for Texture<STORAGE> {
+impl<P, STORAGE: StorageMut<Pixel = P>, LAYOUT: Layout> AsViewTextureMut<P>
+    for Texture<STORAGE, LAYOUT>
+{
     #[inline]
     fn as_view_mut(&mut self) -> RefMutTexture<'_, P> {
         self.view_mut(.., ..)
     }
 }
-impl<P, STORAGE: StorageMut<Pixel = P>> AsViewTextureMut<P> for &mut Texture<STORAGE> {
+impl<P, STORAGE: StorageMut<Pixel = P>, LAYOUT: Layout> AsViewTextureMut<P>
+    for &mut Texture<STORAGE, LAYOUT>
+{
     #[inline]
     fn as_view_mut(&mut self) -> RefMutTexture<'_, P> {
         self.view_mut(.., ..)

@@ -12,7 +12,7 @@ use palette::{Srgba, named::BLACK};
 use crate::{
     api::{Framebuffer, GraphicsApi},
     shader::ShaderLanguage,
-    texture::{CopyMode, OwnedTexture, RefTexture},
+    texture::{CopyMode, OwnedDynamicTexture, RefTexture},
 };
 
 /// Marker trait for software rendering
@@ -35,7 +35,7 @@ impl BitOr for Requirements {
     }
 }
 
-impl Framebuffer for OwnedTexture<Srgba<u8>> {
+impl Framebuffer for OwnedDynamicTexture<Srgba<u8>> {
     fn width(&self) -> usize {
         self.width()
     }
@@ -48,14 +48,14 @@ impl Framebuffer for OwnedTexture<Srgba<u8>> {
 impl GraphicsApi for Software {
     /// Software backend does not and should not require any kind of context
     type Context = ();
-    type Framebuffer = OwnedTexture<Srgba<u8>>;
+    type Framebuffer = OwnedDynamicTexture<Srgba<u8>>;
     type Requirements = Requirements;
 
     const NAME: &'static str = "Software";
     const SHADER_LANGUAGE: Option<ShaderLanguage> = None;
 
     fn create_software_framebuffer(_context: &mut (), size: Vector2<usize>) -> Self::Framebuffer {
-        OwnedTexture::from_value(size.x, size.y, BLACK.into())
+        OwnedDynamicTexture::from_value(size.x, size.y, BLACK.into())
     }
 
     fn upload_software_frame(

@@ -4,7 +4,7 @@ use core::{marker::PhantomData, ops::RangeInclusive};
 use fluxemu_definition_mos6502::{Mos6502, Mos6502Event, Pin, variant::Ricoh2A0x};
 use fluxemu_graphics::{
     api::GraphicsApi,
-    texture::{AsViewTexture, OwnedTexture, Texture},
+    texture::{AsViewTexture, Fixed, OwnedFixedTexture, Texture},
 };
 use fluxemu_math::{range::ContiguousRange, rectangle::Rectangle};
 use fluxemu_platform::Platform;
@@ -110,7 +110,7 @@ pub struct Ppu<R: Region, G: GraphicsApi> {
     cpu_address_space: AddressSpaceId,
     ppu_address_space: AddressSpaceId,
     processor_path: ComponentPath,
-    staging_buffer: OwnedTexture<Srgba<u8>>,
+    staging_buffer: OwnedFixedTexture<Srgba<u8>, { VISIBLE_SCANLINE_LENGTH as usize }, 240>,
     palette: [[Srgba<u8>; 64]; 8],
     path: ComponentPath,
     framebuffer_path: ResourcePath,
@@ -191,11 +191,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
                 PpuEvent::VblankStart,
             );
 
-        let staging_buffer = Texture::from_value(
-            VISIBLE_SCANLINE_LENGTH as usize,
-            R::VISIBLE_SCANLINES as usize,
-            BLACK.into(),
-        );
+        let staging_buffer = Texture::from_value_with_layout(Fixed, BLACK.into());
 
         Ok(Ppu {
             state: State {

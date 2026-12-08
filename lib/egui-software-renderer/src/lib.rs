@@ -2,7 +2,8 @@ use std::{collections::HashMap, fmt::Debug, ops::RangeInclusive};
 
 use egui::{Color32, FullOutput, TextureId};
 use fluxemu_graphics::texture::{
-    AsViewTexture, AsViewTextureMut, CopyMode, OwnedTexture, RefMutTexture, StorageMut, Texture,
+    AsViewTexture, AsViewTextureMut, CopyMode, OwnedDynamicTexture, RefMutTexture, StorageMut,
+    Texture,
 };
 use fluxemu_math::{range::ContiguousRange, rectangle::Rectangle};
 use nalgebra::{Point2, Vector2};
@@ -389,8 +390,8 @@ fn is_premultiplied_white(color: Color32) -> bool {
 
 #[derive(Debug)]
 enum StoredTexture<T: Intermediate> {
-    Color(OwnedTexture<PreAlpha<Srgb<Channel<T>>>>),
-    Alpha(OwnedTexture<u8>),
+    Color(OwnedDynamicTexture<PreAlpha<Srgb<Channel<T>>>>),
+    Alpha(OwnedDynamicTexture<u8>),
 }
 
 impl<T: Intermediate> StoredTexture<T> {

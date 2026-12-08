@@ -8,7 +8,7 @@ use egui::{
 };
 use fixed::types::{I16F16, I32F32};
 use fluxemu_egui_software_renderer::{Intermediate, Renderer, RendererConfig};
-use fluxemu_graphics::texture::{AsViewTextureMut, OwnedTexture};
+use fluxemu_graphics::texture::{AsViewTextureMut, OwnedDynamicTexture};
 use palette::{
     Srgba, WithAlpha,
     cast::Packed,
@@ -211,7 +211,7 @@ macro_rules! bench_combinations {
                     ..RendererConfig::default()
                 });
                 let context = setup_context();
-                let mut texture = OwnedTexture::from_value($w, $h, BLACK.with_alpha(u8::MAX).into());
+                let mut texture = OwnedDynamicTexture::from_value($w, $h, BLACK.with_alpha(u8::MAX).into());
 
                 let bench_name = format!("{}x{}", $w, $h);
                 let param_combo = format!("{} {} @ Batch Size {}", $number_name, $name, $batch);

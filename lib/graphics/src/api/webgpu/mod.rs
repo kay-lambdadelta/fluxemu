@@ -14,7 +14,7 @@ use wgpu::{
 use crate::{
     api::{Framebuffer, GraphicsApi},
     shader::ShaderLanguage,
-    texture::{OwnedTexture, RefTexture},
+    texture::{OwnedDynamicTexture, RefTexture},
 };
 
 mod renderer;
@@ -172,7 +172,7 @@ pub async fn request_device(
 pub fn read_framebuffer(
     context: &Context,
     framebuffer: &Texture,
-) -> Option<OwnedTexture<Srgba<u8>>> {
+) -> Option<OwnedDynamicTexture<Srgba<u8>>> {
     if framebuffer.format() != suggested_framebuffer_texture_format() {
         return None;
     }
@@ -218,7 +218,7 @@ pub fn read_framebuffer(
         .flat_map(|row| bytemuck::pod_collect_to_vec::<u8, Srgba<u8>>(&row[..row_length]))
         .collect();
 
-    Some(OwnedTexture::from_storage(
+    Some(OwnedDynamicTexture::from_storage(
         width,
         height,
         pixels.into_boxed_slice(),

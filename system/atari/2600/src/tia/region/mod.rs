@@ -1,5 +1,6 @@
 use std::{fmt::Debug, ops::Range};
 
+use fluxemu_graphics::texture::Layout;
 use fluxemu_runtime::{graphics::Ratio, scheduler::Period};
 use palette::Srgb;
 
@@ -10,6 +11,8 @@ pub mod pal;
 pub mod secam;
 
 pub trait Region: Send + Sync + Debug + 'static {
+    type FramebufferLayout: Layout + Default + Debug + Send + Sync;
+
     const TOTAL_SCANLINES: u16;
     const DISPLAYED_SCANLINES: Range<u16>;
 
