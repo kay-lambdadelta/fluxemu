@@ -11,7 +11,7 @@ use fluxemu_platform::Platform;
 use fluxemu_runtime::{
     ResourcePath, RuntimeHandle,
     component::{
-        Component,
+        Component, Interaction, ReadPhase,
         config::{ComponentConfig, LateContext},
     },
     graphics::{DisplayBackend, DisplayGeometry},
@@ -79,8 +79,7 @@ const HBLANK_LENGTH: u16 = 85;
 const TOTAL_SCANLINE_LENGTH: u16 = VISIBLE_SCANLINE_LENGTH + HBLANK_LENGTH;
 const NMI_ARM_DELAY: u128 = 2;
 const VRAM_ADDRESS_WRITE_DELAY: u128 = 3;
-const RENDERING_ENABLE_DELAY: u128 = 1;
-const SPRITE_FLAG_READ_LATENCY: u16 = 1;
+const RENDERING_ENABLE_DELAY: u128 = 3;
 const NMI_ENABLE_CUTOFF: u128 = 1;
 const OAM_DMA_STALL_CYCLES: u128 = 513;
 const OAM_DMA_PUT_CYCLE_PARITY: u128 = 0;
@@ -294,6 +293,63 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
     type Save = ();
     type Snapshot = State;
 
+    // VBlank is latched when M2 rises, while sprite flags and OAM data are sampled when M2 falls
+    fn memory_read_window(
+        &mut self,
+        address: Address,
+        address_space: AddressSpaceId,
+        avoid_side_effects: bool,
+        phase: ReadPhase,
+        buffer: &mut [u8],
+    ) -> Result<Interaction<()>, MemoryError> {
+        match phase {
+            ReadPhase::Assert => {
+                self.memory_read(address, address_space, avoid_side_effects, buffer)?;
+
+                let needs_settle = !avoid_side_effects
+                    && RangeInclusive::from_start_and_length(address, buffer.len()).any(
+                        |address| {
+                            matches!(
+                                CpuAccessibleRegister::from_repr(address as u16),
+                                Some(
+                                    CpuAccessibleRegister::PpuStatus
+                                        | CpuAccessibleRegister::OamData
+                                )
+                            )
+                        },
+                    );
+
+                if needs_settle {
+                    Ok(Interaction::Settle(()))
+                } else {
+                    Ok(Interaction::Complete(()))
+                }
+            }
+            ReadPhase::Latch => {
+                for (address, buffer) in
+                    RangeInclusive::from_start_and_length(address, buffer.len())
+                        .zip(buffer.iter_mut())
+                {
+                    match CpuAccessibleRegister::from_repr(address as u16).unwrap() {
+                        CpuAccessibleRegister::PpuStatus => {
+                            *buffer = (*buffer & 0b1001_1111) | self.sprite_flag_bits();
+
+                            self.refresh_io_latch(*buffer, 0b0110_0000);
+                        }
+                        CpuAccessibleRegister::OamData => {
+                            *buffer = self.oam_data_value();
+
+                            self.refresh_io_latch(*buffer, 0b1111_1111);
+                        }
+                        _ => {}
+                    }
+                }
+
+                Ok(Interaction::Complete(()))
+            }
+        }
+    }
+
     fn memory_read(
         &mut self,
         address: Address,
@@ -309,13 +365,9 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
 
             match register {
                 CpuAccessibleRegister::PpuStatus => {
-                    let sprite_flags_clearing = self.state.cycle_counter.y == R::PRERENDER_SCANLINE
-                        && self.state.cycle_counter.x <= SPRITE_FLAG_READ_LATENCY;
-
                     let value = (self.state.io_latch & 0b0001_1111)
                         | ((self.state.entered_vblank as u8) << 7)
-                        | (((self.state.oam.sprite_zero_hit && !sprite_flags_clearing) as u8) << 6)
-                        | (((self.state.oam.overflow && !sprite_flags_clearing) as u8) << 5);
+                        | self.sprite_flag_bits();
 
                     *buffer = value;
 
@@ -339,14 +391,7 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
                     }
                 }
                 CpuAccessibleRegister::OamData => {
-                    let value = if self.is_evaluating_sprites() {
-                        self.oam_bus_value()
-                    } else {
-                        self.state
-                            .oam
-                            .data
-                            .read_le_value(usize::from(self.state.oam.oam_addr))
-                    };
+                    let value = self.oam_data_value();
 
                     *buffer = value;
 
@@ -629,12 +674,18 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
                                     core::slice::from_mut(value),
                                 );
                             }
-                        } else {
-                            let _ = cpu_address_space.read::<_, false>(
-                                page as usize,
-                                timestamp,
-                                &mut data,
-                            );
+                        } else if cpu_address_space
+                            .read::<_, false>(page as usize, timestamp, &mut data)
+                            .is_err()
+                        {
+                            for (offset, value) in data.iter_mut().enumerate() {
+                                *value = cpu_address_space
+                                    .read_le_value::<_, false>(
+                                        usize::from(page) + offset,
+                                        timestamp,
+                                    )
+                                    .unwrap_or_default();
+                            }
                         }
 
                         for (offset, value) in data.into_iter().enumerate() {
@@ -695,6 +746,8 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
             }
             PpuEvent::VblankEnd => {
                 self.state.entered_vblank = false;
+                self.state.oam.sprite_zero_hit = false;
+                self.state.oam.overflow = false;
                 self.state.nmi_armed = false;
                 self.state.odd_frame = !self.state.odd_frame;
                 self.update_nmi_line(runtime);
@@ -738,6 +791,21 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
 }
 
 impl<R: Region, G: GraphicsApi> Ppu<R, G> {
+    fn sprite_flag_bits(&self) -> u8 {
+        ((self.state.oam.sprite_zero_hit as u8) << 6) | ((self.state.oam.overflow as u8) << 5)
+    }
+
+    fn oam_data_value(&self) -> u8 {
+        if self.is_evaluating_sprites() {
+            self.oam_bus_value()
+        } else {
+            self.state
+                .oam
+                .data
+                .read_le_value(usize::from(self.state.oam.oam_addr))
+        }
+    }
+
     fn update_nmi_line(&mut self, runtime: &RuntimeHandle) {
         let line_low =
             self.state.nmi_armed && self.state.entered_vblank && self.state.vblank_nmi_enabled;

@@ -65,11 +65,6 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         ppu_address_space: &mut AddressSpace<'_>,
         timestamp: Period,
     ) {
-        if self.state.cycle_counter.x == 1 {
-            self.state.oam.sprite_zero_hit = false;
-            self.state.oam.overflow = false;
-        }
-
         if let 280..=304 = self.state.cycle_counter.x
             && (self.state.background.rendering_enabled || self.state.oam.rendering_enabled)
         {
