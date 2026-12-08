@@ -16,6 +16,8 @@ impl Region for Ntsc {
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = 12;
     const DISPLAYED_SCANLINES: Range<u16> = 8..232;
+    /// NTSC does not do automatic DRAM refreshing like PAL does
+    const HAS_OAM_ROW_CORRUPTION: bool = true;
     const M2_DUTY_CYCLE: Phi2DutyCycle = Phi2DutyCycle::new(15, 24);
     const PPU_CLOCK_DIVISOR: u8 = 4;
     const SKIPS_DOT_ON_ODD_FRAME: bool = true;

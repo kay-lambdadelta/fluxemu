@@ -17,6 +17,8 @@ use crate::{
     region::Region,
 };
 
+const SECONDARY_OAM_MASK: u8 = (SECONDARY_OAM_SIZE - 1) as u8;
+
 impl<R: Region, G: GraphicsApi> Ppu<R, G> {
     #[inline]
     pub(super) fn task(
@@ -67,6 +69,10 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         timestamp: Period,
         is_prerender: bool,
     ) {
+        if self.state.cycle_counter.x == 0 && self.rendering_enabled() {
+            self.process_oam_corruption();
+        }
+
         if is_prerender
             && let 280..=304 = self.state.cycle_counter.x
             && self.rendering_enabled()
@@ -227,6 +233,43 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
     pub(super) fn is_on_rendering_scanline(&self) -> bool {
         self.state.cycle_counter.y < R::VISIBLE_SCANLINES
             || self.state.cycle_counter.y == R::PRERENDER_SCANLINE
+    }
+
+    pub(super) fn seed_oam_corruption(&mut self) {
+        if !R::HAS_OAM_ROW_CORRUPTION || !self.is_on_rendering_scanline() {
+            return;
+        }
+
+        let secondary_address = self.state.oam.secondary_address;
+
+        let row = if self.state.cycle_counter.y < R::VISIBLE_SCANLINES
+            && let 65..=256 = self.state.cycle_counter.x
+        {
+            secondary_address.next_multiple_of(4) & SECONDARY_OAM_MASK
+        } else {
+            secondary_address
+        };
+
+        self.state.oam.pending_oam_corruption_row = Some(row);
+    }
+
+    pub(super) fn process_oam_corruption(&mut self) {
+        let Some(row) = self.state.oam.pending_oam_corruption_row.take() else {
+            return;
+        };
+
+        let mut row_0 = [0; 8];
+        self.state.oam.data.read(0, &mut row_0);
+        self.state
+            .oam
+            .data
+            .write(usize::from(row) * row_0.len(), &row_0);
+
+        let secondary_0: u8 = self.state.oam.secondary_data.read_le_value(0);
+        self.state
+            .oam
+            .secondary_data
+            .write_le_value(usize::from(row), secondary_0);
     }
 
     #[inline]

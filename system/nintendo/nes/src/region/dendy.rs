@@ -13,6 +13,7 @@ impl Region for Dendy {
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = todo!();
     const DISPLAYED_SCANLINES: Range<u16> = todo!();
+    const HAS_OAM_ROW_CORRUPTION: bool = false;
     const M2_DUTY_CYCLE: Phi2DutyCycle = todo!();
     const PPU_CLOCK_DIVISOR: u8 = todo!();
     const SKIPS_DOT_ON_ODD_FRAME: bool = true;

@@ -18,6 +18,7 @@ pub trait Region: Send + Sync + Debug + 'static {
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool;
     const PRERENDER_SCANLINE: u16 = Self::TOTAL_SCANLINES - 1;
     const SKIPS_DOT_ON_ODD_FRAME: bool;
+    const HAS_OAM_ROW_CORRUPTION: bool;
     const PPU_CLOCK_DIVISOR: u8;
     const CPU_CLOCK_DIVISOR: u8;
     const M2_DUTY_CYCLE: Phi2DutyCycle;

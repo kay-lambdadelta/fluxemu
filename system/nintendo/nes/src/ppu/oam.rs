@@ -90,6 +90,7 @@ pub struct OamState {
     pub sprite_zero_hit: bool,
     pub sprite_8x16_mode: bool,
     pub overflow: bool,
+    pub pending_oam_corruption_row: Option<u8>,
 }
 
 impl OamState {

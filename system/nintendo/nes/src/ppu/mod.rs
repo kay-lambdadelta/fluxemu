@@ -237,6 +237,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
                     sprite_zero_hit: false,
                     sprite_8x16_mode: false,
                     overflow: false,
+                    pending_oam_corruption_row: None,
                 },
                 background: BackgroundState {
                     pattern_table_index: 0x0000,
@@ -739,8 +740,18 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
                 background,
                 sprites,
             } => {
+                let was_rendering = self.rendering_enabled();
+
                 self.state.background.rendering_enabled = background;
                 self.state.oam.rendering_enabled = sprites;
+
+                let is_rendering = self.rendering_enabled();
+
+                if was_rendering && !is_rendering {
+                    self.seed_oam_corruption();
+                } else if !was_rendering && is_rendering && self.is_on_rendering_scanline() {
+                    self.process_oam_corruption();
+                }
             }
             PpuEvent::ArmNmi => {
                 self.state.nmi_armed = true;

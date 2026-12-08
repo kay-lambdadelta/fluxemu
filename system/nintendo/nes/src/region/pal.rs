@@ -16,6 +16,7 @@ impl Region for Pal {
     const BYPASS_READ_BUFFER_FOR_PPUDATA_PALETTE_READS: bool = true;
     const CPU_CLOCK_DIVISOR: u8 = 16;
     const DISPLAYED_SCANLINES: Range<u16> = 0..240;
+    const HAS_OAM_ROW_CORRUPTION: bool = false;
     const M2_DUTY_CYCLE: Phi2DutyCycle = Phi2DutyCycle::new(19, 32);
     const PPU_CLOCK_DIVISOR: u8 = 5;
     const SKIPS_DOT_ON_ODD_FRAME: bool = false;
