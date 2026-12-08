@@ -541,21 +541,16 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         }
     }
 
-    fn fetch_potential_sprite(&self) -> Option<(SpriteUnit, u8)> {
-        self.state
-            .oam
-            .sprite_units
-            .iter()
-            .copied()
-            .find_map(|sprite| {
-                let color_index = calculate_sprite_color_index(&sprite)?;
+    fn fetch_potential_sprite(&self) -> Option<(&SpriteUnit, u8)> {
+        self.state.oam.sprite_units.iter().find_map(|sprite| {
+            let color_index = calculate_sprite_color_index(sprite)?;
 
-                if color_index != 0 {
-                    Some((sprite, color_index))
-                } else {
-                    None
-                }
-            })
+            if color_index != 0 {
+                Some((sprite, color_index))
+            } else {
+                None
+            }
+        })
     }
 
     #[inline]
