@@ -49,17 +49,20 @@ impl OamSprite {
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, Copy)]
-pub struct CurrentlyRenderingSprite {
-    pub oam: OamSprite,
-    pub pattern_table_low: u8,
-    pub pattern_table_high: u8,
+pub struct SpriteUnit {
+    pub x_counter: u8,
+    pub counting: bool,
+    pub pattern_low: u8,
+    pub pattern_high: u8,
+    pub palette_index: u8,
+    pub behind_background: bool,
     pub is_sprite_zero: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy)]
 pub enum SpriteEvaluationState {
     Searching,
-    Copying { remaining: u8 },
+    Copying { remaining: u8, wrapped: bool },
     CheckingOverflow,
     CopyingOverflowed { remaining: u8 },
     Finished,
@@ -72,10 +75,12 @@ pub struct OamState {
     /// Secondary data buffer that is filled with sprite evaluation
     pub secondary_data: PrivateRam<SECONDARY_OAM_SIZE>,
     pub secondary_address: u8,
+    pub secondary_overflow: bool,
+    pub sprite_fetch_latch: [u8; 4],
     pub bus_latch: u8,
     pub sprite_zero_in_secondary: bool,
-    /// Internal feature of this emulator filled with sprites post fetching
-    pub currently_rendering_sprites: heapless::Vec<CurrentlyRenderingSprite, 8>,
+    /// Active sprite shift registers and X counters for the current scanline
+    pub sprite_units: [SpriteUnit; 8],
     pub oam_addr: u8,
     pub sprite_evaluation_state: SpriteEvaluationState,
     pub show_leftmost_pixels: bool,

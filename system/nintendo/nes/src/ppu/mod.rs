@@ -33,7 +33,7 @@ use strum::FromRepr;
 use crate::{
     ppu::{
         background::BackgroundState,
-        oam::{OamState, SECONDARY_OAM_SIZE, SpriteEvaluationState},
+        oam::{OamState, SECONDARY_OAM_SIZE, SpriteEvaluationState, SpriteUnit},
         state::{State, VramAddressPointerContents},
     },
     region::Region,
@@ -225,9 +225,11 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
                     sprite_evaluation_state: SpriteEvaluationState::Searching,
                     secondary_data: PrivateRam::new([0xff; SECONDARY_OAM_SIZE]),
                     secondary_address: 0,
+                    secondary_overflow: false,
+                    sprite_fetch_latch: [0xff; 4],
                     bus_latch: 0xff,
                     sprite_zero_in_secondary: false,
-                    currently_rendering_sprites: heapless::Vec::new(),
+                    sprite_units: [SpriteUnit::default(); 8],
                     show_leftmost_pixels: true,
                     sprite_8x8_pattern_table_index: 0x0000,
                     rendering_enabled: false,

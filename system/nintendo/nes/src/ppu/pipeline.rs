@@ -11,7 +11,7 @@ use crate::{
         ATTRIBUTE_BASE_ADDRESS, BACKGROUND_PALETTE_BASE_INDEX, NAMETABLE_BASE_ADDRESS, Ppu,
         SPRITE_PALETTE_BASE_INDEX, TOTAL_SCANLINE_LENGTH,
         color::PpuColorIndex,
-        oam::{CurrentlyRenderingSprite, OamSprite, SECONDARY_OAM_SIZE, SpriteEvaluationState},
+        oam::{OamSprite, SECONDARY_OAM_SIZE, SpriteEvaluationState, SpriteUnit},
         state::VramAddressPointerContents,
     },
     region::Region,
@@ -32,9 +32,9 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
             let timestamp = quantum.midpoint();
 
             if (0..R::VISIBLE_SCANLINES).contains(&self.state.cycle_counter.y) {
-                self.handle_visible_scanlines(&mut ppu_address_space, timestamp);
+                self.process_scanline(&mut ppu_address_space, timestamp, false);
             } else if self.state.cycle_counter.y == R::PRERENDER_SCANLINE {
-                self.handle_prerender(&mut ppu_address_space, timestamp);
+                self.process_scanline(&mut ppu_address_space, timestamp, true);
             }
 
             if R::SKIPS_DOT_ON_ODD_FRAME
@@ -60,13 +60,16 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         }
     }
 
-    pub(super) fn handle_prerender(
+    #[inline]
+    pub(super) fn process_scanline(
         &mut self,
         ppu_address_space: &mut AddressSpace<'_>,
         timestamp: Period,
+        is_prerender: bool,
     ) {
-        if let 280..=304 = self.state.cycle_counter.x
-            && (self.state.background.rendering_enabled || self.state.oam.rendering_enabled)
+        if is_prerender
+            && let 280..=304 = self.state.cycle_counter.x
+            && self.rendering_enabled()
         {
             let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
             let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
@@ -78,150 +81,59 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
             self.state.vram_address_pointer = u16::from(v);
         }
 
-        if let 1..=256 = self.state.cycle_counter.x {
-            self.drive_background_pipeline(ppu_address_space, timestamp);
-        }
-
-        self.increment_vy();
-
-        if self.state.cycle_counter.x == 257 {
-            self.state.oam.currently_rendering_sprites.clear();
-
-            if self.state.background.rendering_enabled || self.state.oam.rendering_enabled {
-                let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
-                let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
-
-                v.nametable.x = t.nametable.x;
-                v.coarse.x = t.coarse.x;
-
-                self.state.vram_address_pointer = u16::from(v);
-            }
-        }
-
-        if let 257..=320 = self.state.cycle_counter.x
-            && self.rendering_enabled()
-        {
-            self.state.oam.oam_addr = 0;
-        }
-
-        if let 321..=336 = self.state.cycle_counter.x {
-            self.drive_background_pipeline(ppu_address_space, timestamp);
-        }
-    }
-
-    pub(super) fn handle_visible_scanlines(
-        &mut self,
-        ppu_address_space: &mut AddressSpace<'_>,
-        timestamp: Period,
-    ) {
-        self.process_scanline(ppu_address_space, timestamp, true);
-    }
-
-    #[inline]
-    pub(super) fn process_scanline(
-        &mut self,
-        ppu_address_space: &mut AddressSpace<'_>,
-        timestamp: Period,
-        render: bool,
-    ) {
-        if self.state.cycle_counter.x == 1 {
+        if self.state.cycle_counter.x == 1 && self.rendering_enabled() {
             self.state.oam.secondary_address = 0;
-            self.state.oam.sprite_zero_in_secondary = false;
-            self.state.oam.sprite_evaluation_state = SpriteEvaluationState::Searching;
+            self.state.oam.secondary_overflow = false;
+
+            if !is_prerender {
+                self.state.oam.sprite_zero_in_secondary = false;
+                self.state.oam.sprite_evaluation_state = SpriteEvaluationState::Searching;
+            }
         }
 
         if let 1..=256 = self.state.cycle_counter.x {
-            let scanline_position_x = self.state.cycle_counter.x - 1;
-
-            let mut sprite_color_index = None;
-
-            let color_relevant_sprite = self.fetch_potential_sprite(scanline_position_x);
-            let sprite_behind_background = color_relevant_sprite
-                .map(|(sprite, _)| sprite.oam.behind_background)
-                .unwrap_or(false);
-
-            if let Some((sprite, color_index)) = color_relevant_sprite {
-                sprite_color_index = Some(self.calculate_sprite_color(sprite.oam, color_index));
+            if !is_prerender {
+                self.render_pixel();
             }
-
-            let tile_pixel = (scanline_position_x % 8) as u8;
-            let bit_position = 15 - self.state.background.fine_x_scroll - tile_pixel;
-
-            let high = (self.state.background.pattern_high_shift >> bit_position) & 1;
-            let low = (self.state.background.pattern_low_shift >> bit_position) & 1;
-
-            let attribute = (self.state.background.attribute_shift
-                >> (30 - (self.state.background.fine_x_scroll + tile_pixel) * 2))
-                & 0b11;
-
-            let background_color_bits = (high << 1) | low;
-            let is_background_visible = self.state.background.rendering_enabled
-                && (self.state.background.show_leftmost_pixels || scanline_position_x >= 8);
-            let is_background_opaque = is_background_visible && background_color_bits != 0;
-
-            let background_color_index = if is_background_opaque {
-                self.calculate_background_color(attribute as u8, background_color_bits as u8)
-            } else {
-                // Backdrop color
-                self.calculate_background_color(0, 0)
-            };
-
-            let is_sprite_visible = self.state.oam.rendering_enabled
-                && (self.state.oam.show_leftmost_pixels || scanline_position_x >= 8);
-            let is_sprite_opaque = is_sprite_visible && sprite_color_index.is_some();
-
-            let color_index =
-                if is_sprite_opaque && (!sprite_behind_background || !is_background_opaque) {
-                    sprite_color_index.unwrap()
-                } else if is_background_opaque {
-                    background_color_index
-                } else if is_sprite_opaque && sprite_behind_background {
-                    sprite_color_index.unwrap()
-                } else {
-                    background_color_index
-                };
-
-            if render {
-                let color_index = if self.state.greyscale {
-                    color_index & 0b0011_0000
-                } else {
-                    color_index
-                };
-                let palette = &self.palette[usize::from(self.state.emphasis_index & 0b111)];
-                let clamped_index = (color_index as usize).min(palette.len() - 1);
-
-                self.staging_buffer
-                    [Point2::new(scanline_position_x, self.state.cycle_counter.y).cast()] =
-                    palette[clamped_index];
-            }
-
-            self.sprite_zero_check(scanline_position_x, is_background_opaque);
 
             self.drive_background_pipeline(ppu_address_space, timestamp);
         }
 
         if self.rendering_enabled() {
             match self.state.cycle_counter.x {
+                0 | 321..=340 if !is_prerender => {
+                    self.state.oam.bus_latch = self
+                        .state
+                        .oam
+                        .secondary_data
+                        .read_le_value(usize::from(self.state.oam.secondary_address));
+                }
+                1..=64 if is_prerender => {
+                    if self.state.cycle_counter.x.is_multiple_of(2) {
+                        self.increment_secondary_oam_address();
+                    }
+                }
                 1..=64 => self.clear_secondary_oam(),
-                65..=256 => self.evaluate_sprites(),
+                65..=256 if !is_prerender => self.evaluate_sprites(),
                 _ => {}
+            }
+
+            if matches!(self.state.cycle_counter.x, 64 | 256) {
+                self.state.oam.secondary_address = 0;
+                self.state.oam.secondary_overflow = false;
             }
         }
 
         self.increment_vy();
 
-        if self.state.cycle_counter.x == 257 {
-            self.state.oam.currently_rendering_sprites.clear();
+        if self.state.cycle_counter.x == 257 && self.rendering_enabled() {
+            let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
+            let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
 
-            if self.state.background.rendering_enabled || self.state.oam.rendering_enabled {
-                let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
-                let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
+            v.nametable.x = t.nametable.x;
+            v.coarse.x = t.coarse.x;
 
-                v.nametable.x = t.nametable.x;
-                v.coarse.x = t.coarse.x;
-
-                self.state.vram_address_pointer = u16::from(v);
-            }
+            self.state.vram_address_pointer = u16::from(v);
         }
 
         if let 257..=320 = self.state.cycle_counter.x {
@@ -231,6 +143,74 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         if let 321..=336 = self.state.cycle_counter.x {
             self.drive_background_pipeline(ppu_address_space, timestamp);
         }
+
+        if self.state.cycle_counter.x == 340 && self.rendering_enabled() {
+            self.state.oam.secondary_overflow = false;
+            self.arm_sprite_counters();
+        }
+    }
+
+    #[inline]
+    fn render_pixel(&mut self) {
+        let scanline_position_x = self.state.cycle_counter.x - 1;
+
+        let mut sprite_color_index = None;
+
+        let color_relevant_sprite = self.fetch_potential_sprite();
+        let sprite_behind_background = color_relevant_sprite
+            .map(|(sprite, _)| sprite.behind_background)
+            .unwrap_or(false);
+
+        if let Some((sprite, color_index)) = color_relevant_sprite {
+            sprite_color_index =
+                Some(self.calculate_sprite_color(sprite.palette_index, color_index));
+        }
+
+        let bit_position = 15 - self.state.background.fine_x_scroll;
+
+        let high = (self.state.background.pattern_high_shift >> bit_position) & 1;
+        let low = (self.state.background.pattern_low_shift >> bit_position) & 1;
+
+        let attribute = (self.state.background.attribute_shift
+            >> (30 - self.state.background.fine_x_scroll * 2))
+            & 0b11;
+
+        let background_color_bits = (high << 1) | low;
+        let is_background_visible = self.state.background.rendering_enabled
+            && (self.state.background.show_leftmost_pixels || scanline_position_x >= 8);
+        let is_background_opaque = is_background_visible && background_color_bits != 0;
+
+        let background_color_index = if is_background_opaque {
+            self.calculate_background_color(attribute as u8, background_color_bits as u8)
+        } else {
+            // Backdrop color
+            self.calculate_background_color(0, 0)
+        };
+
+        let is_sprite_visible = self.state.oam.rendering_enabled
+            && (self.state.oam.show_leftmost_pixels || scanline_position_x >= 8);
+        let is_sprite_opaque = is_sprite_visible && sprite_color_index.is_some();
+
+        let color_index =
+            if is_sprite_opaque && (!sprite_behind_background || !is_background_opaque) {
+                sprite_color_index.unwrap()
+            } else {
+                background_color_index
+            };
+
+        let color_index = if self.state.greyscale {
+            color_index & 0b0011_0000
+        } else {
+            color_index
+        };
+        let palette = &self.palette[usize::from(self.state.emphasis_index & 0b111)];
+        let clamped_index = (color_index as usize).min(palette.len() - 1);
+
+        self.staging_buffer[Point2::new(scanline_position_x, self.state.cycle_counter.y).cast()] =
+            palette[clamped_index];
+
+        self.sprite_zero_check(scanline_position_x, is_background_opaque);
+        self.clock_sprite_units();
     }
 
     #[inline]
@@ -251,11 +231,7 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
     #[inline]
     pub(super) fn oam_bus_value(&self) -> u8 {
-        if self.state.cycle_counter.x > 320 || self.state.cycle_counter.x == 0 {
-            self.state.oam.secondary_data.read_le_value(0)
-        } else {
-            self.state.oam.bus_latch
-        }
+        self.state.oam.bus_latch
     }
 
     pub(super) fn increment_vram_address_pointer(&mut self) {
@@ -319,14 +295,26 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
     }
 
     #[inline]
+    fn increment_secondary_oam_address(&mut self) {
+        const SECONDARY_OAM_MASK: u8 = (SECONDARY_OAM_SIZE - 1) as u8;
+
+        if !self.state.oam.secondary_overflow {
+            self.state.oam.secondary_address =
+                (self.state.oam.secondary_address + 1) & SECONDARY_OAM_MASK;
+
+            if self.state.oam.secondary_address == 0 {
+                self.state.oam.secondary_overflow = true;
+            }
+        }
+    }
+
+    #[inline]
     fn clear_secondary_oam(&mut self) {
         self.state.oam.bus_latch = 0xff;
 
         if self.state.cycle_counter.x.is_multiple_of(2) {
-            self.state
-                .oam
-                .secondary_data
-                .write_le_value(usize::from(self.state.cycle_counter.x / 2 - 1), 0xffu8);
+            self.store_secondary_oam(0xff);
+            self.increment_secondary_oam_address();
         }
     }
 
@@ -338,7 +326,8 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
             8
         };
 
-        self.state.cycle_counter.y.wrapping_sub(u16::from(sprite_y)) < sprite_height
+        let scanline_y = self.state.cycle_counter.y & 0xff;
+        scanline_y.wrapping_sub(u16::from(sprite_y)) < sprite_height
     }
 
     #[inline]
@@ -351,9 +340,8 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
     #[inline]
     fn store_secondary_oam(&mut self, value: u8) {
-        let address = usize::from(self.state.oam.secondary_address);
-
-        if address < SECONDARY_OAM_SIZE {
+        if !self.state.oam.secondary_overflow {
+            let address = usize::from(self.state.oam.secondary_address);
             self.state.oam.secondary_data.write_le_value(address, value);
         }
     }
@@ -379,48 +367,71 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
                         self.state.oam.sprite_zero_in_secondary = true;
                     }
 
-                    self.state.oam.secondary_address += 1;
-                    self.advance_oam_address(1);
-                    self.state.oam.sprite_evaluation_state =
-                        SpriteEvaluationState::Copying { remaining: 3 };
-                } else if self.advance_oam_address(4) {
-                    self.state.oam.sprite_evaluation_state = SpriteEvaluationState::Finished;
-                }
-            }
-            SpriteEvaluationState::Copying { remaining } => {
-                self.store_secondary_oam(value);
-                self.state.oam.secondary_address += 1;
-                let wrapped = self.advance_oam_address(1);
-
-                self.state.oam.sprite_evaluation_state = if remaining > 1 {
-                    SpriteEvaluationState::Copying {
-                        remaining: remaining - 1,
-                    }
-                } else if wrapped {
-                    SpriteEvaluationState::Finished
-                } else if self.state.oam.secondary_address >= 32 {
-                    SpriteEvaluationState::CheckingOverflow
+                    self.increment_secondary_oam_address();
+                    let wrapped = self.advance_oam_address(1);
+                    self.state.oam.sprite_evaluation_state = SpriteEvaluationState::Copying {
+                        remaining: 3,
+                        wrapped,
+                    };
                 } else {
-                    SpriteEvaluationState::Searching
-                };
-            }
-            SpriteEvaluationState::CheckingOverflow => {
-                if self.sprite_in_range(value) {
-                    self.state.oam.overflow = true;
-                    self.advance_oam_address(1);
-                    self.state.oam.sprite_evaluation_state =
-                        SpriteEvaluationState::CopyingOverflowed { remaining: 3 };
-                } else {
-                    let byte_index = self.state.oam.oam_addr.wrapping_add(1) & 0b11;
                     let wrapped = self.advance_oam_address(4);
-                    self.state.oam.oam_addr = (self.state.oam.oam_addr & !0b11) | byte_index;
+                    self.state.oam.oam_addr &= !0b11;
 
                     if wrapped {
                         self.state.oam.sprite_evaluation_state = SpriteEvaluationState::Finished;
                     }
                 }
             }
+            SpriteEvaluationState::Copying { remaining, wrapped } => {
+                self.store_secondary_oam(value);
+                self.increment_secondary_oam_address();
+                let wrapped = wrapped || self.advance_oam_address(1);
+
+                if remaining == 1 && !self.sprite_in_range(value) {
+                    self.state.oam.oam_addr &= !0b11;
+                }
+
+                self.state.oam.sprite_evaluation_state = if remaining > 1 {
+                    SpriteEvaluationState::Copying {
+                        remaining: remaining - 1,
+                        wrapped,
+                    }
+                } else if wrapped {
+                    SpriteEvaluationState::Finished
+                } else if self.state.oam.secondary_overflow {
+                    SpriteEvaluationState::CheckingOverflow
+                } else {
+                    SpriteEvaluationState::Searching
+                };
+            }
+            SpriteEvaluationState::CheckingOverflow => {
+                self.state.oam.bus_latch = self
+                    .state
+                    .oam
+                    .secondary_data
+                    .read_le_value(usize::from(self.state.oam.secondary_address));
+
+                if self.sprite_in_range(value) {
+                    self.state.oam.overflow = true;
+                    self.advance_oam_address(1);
+                    self.state.oam.sprite_evaluation_state =
+                        SpriteEvaluationState::CopyingOverflowed { remaining: 3 };
+                } else {
+                    let next_sprite = (self.state.oam.oam_addr >> 2) + 1;
+                    let next_byte = self.state.oam.oam_addr.wrapping_add(1) & 0b11;
+                    self.state.oam.oam_addr = (next_sprite << 2) | next_byte;
+
+                    if next_sprite == 64 {
+                        self.state.oam.sprite_evaluation_state = SpriteEvaluationState::Finished;
+                    }
+                }
+            }
             SpriteEvaluationState::CopyingOverflowed { remaining } => {
+                self.state.oam.bus_latch = self
+                    .state
+                    .oam
+                    .secondary_data
+                    .read_le_value(usize::from(self.state.oam.secondary_address));
                 self.advance_oam_address(1);
 
                 self.state.oam.sprite_evaluation_state = if remaining > 1 {
@@ -428,29 +439,54 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
                         remaining: remaining - 1,
                     }
                 } else {
+                    self.state.oam.oam_addr &= !0b11;
                     SpriteEvaluationState::Finished
                 };
             }
             SpriteEvaluationState::Finished => {
+                self.state.oam.bus_latch = self
+                    .state
+                    .oam
+                    .secondary_data
+                    .read_le_value(usize::from(self.state.oam.secondary_address));
                 self.advance_oam_address(4);
             }
         }
     }
 
     #[inline]
-    fn sprite_zero_check(&mut self, scanline_position_x: u16, is_background_opaque: bool) {
-        let sprite_zero_hit = self
-            .state
-            .oam
-            .currently_rendering_sprites
-            .first()
-            .filter(|sprite| sprite.is_sprite_zero)
-            .and_then(|sprite| {
-                let color_index = calculate_sprite_color_index(scanline_position_x, sprite)?;
+    fn arm_sprite_counters(&mut self) {
+        for unit in &mut self.state.oam.sprite_units {
+            unit.counting = unit.x_counter != 0;
+        }
+    }
 
-                if color_index != 0 { Some(()) } else { None }
-            })
-            .is_some();
+    #[inline]
+    fn clock_sprite_units(&mut self) {
+        let rendering_enabled = self.rendering_enabled();
+
+        for unit in &mut self.state.oam.sprite_units {
+            if !unit.counting && rendering_enabled {
+                unit.pattern_low <<= 1;
+                unit.pattern_high <<= 1;
+            }
+
+            if unit.x_counter > 0 {
+                unit.x_counter -= 1;
+
+                if unit.x_counter == 0 {
+                    unit.counting = false;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn sprite_zero_check(&mut self, scanline_position_x: u16, is_background_opaque: bool) {
+        let sprite_zero = self.state.oam.sprite_units[0];
+        let sprite_zero_hit = sprite_zero.is_sprite_zero
+            && calculate_sprite_color_index(&sprite_zero)
+                .is_some_and(|color_index| color_index != 0);
 
         if is_background_opaque
             && sprite_zero_hit
@@ -462,17 +498,14 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         }
     }
 
-    fn fetch_potential_sprite(
-        &mut self,
-        scanline_position_x: u16,
-    ) -> Option<(CurrentlyRenderingSprite, u8)> {
+    fn fetch_potential_sprite(&self) -> Option<(SpriteUnit, u8)> {
         self.state
             .oam
-            .currently_rendering_sprites
+            .sprite_units
             .iter()
             .copied()
             .find_map(|sprite| {
-                let color_index = calculate_sprite_color_index(scanline_position_x, &sprite)?;
+                let color_index = calculate_sprite_color_index(&sprite)?;
 
                 if color_index != 0 {
                     Some((sprite, color_index))
@@ -480,6 +513,33 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
                     None
                 }
             })
+    }
+
+    #[inline]
+    fn fetch_sprite_pattern(
+        &self,
+        sprite: &OamSprite,
+        ppu_address_space: &mut AddressSpace<'_>,
+        timestamp: Period,
+        high: bool,
+    ) -> u8 {
+        let scanline_y = self.state.cycle_counter.y & 0xff;
+        let address = self
+            .state
+            .oam
+            .calculate_sprite_pattern_address(sprite, scanline_y, high);
+
+        let pattern: u8 = ppu_address_space
+            .read_le_value::<_, false>(address as usize, timestamp)
+            .unwrap_or_default();
+
+        if !self.sprite_in_range(sprite.position.y) {
+            0
+        } else if sprite.flip.x {
+            pattern.reverse_bits()
+        } else {
+            pattern
+        }
     }
 
     #[inline]
@@ -497,59 +557,44 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         let position = self.state.cycle_counter.x - 257;
         let sprite_index = usize::from(position / 8);
         let phase = usize::from(position % 8);
-        let secondary_offset = sprite_index * 4;
 
-        self.state.oam.bus_latch = self
+        let byte: u8 = self
             .state
             .oam
             .secondary_data
-            .read_le_value(secondary_offset + phase.min(3));
-
-        if secondary_offset >= usize::from(self.state.oam.secondary_address) {
-            return;
-        }
-
-        let mut bytes = [0; 4];
-        self.state
-            .oam
-            .secondary_data
-            .read(secondary_offset, &mut bytes);
-        let sprite = OamSprite::from_bytes(bytes);
+            .read_le_value(usize::from(self.state.oam.secondary_address));
+        self.state.oam.bus_latch = byte;
 
         match phase {
-            5 => {
-                let address = self.state.oam.calculate_sprite_pattern_address(
-                    &sprite,
-                    self.state.cycle_counter.y,
-                    false,
-                );
+            0..=3 => {
+                self.state.oam.sprite_fetch_latch[phase] = byte;
 
-                self.state.oam.fetched_pattern_table_low = ppu_address_space
-                    .read_le_value::<_, false>(address as usize, timestamp)
-                    .unwrap();
+                if phase < 3 {
+                    self.increment_secondary_oam_address();
+                }
+            }
+            5 => {
+                let sprite = OamSprite::from_bytes(self.state.oam.sprite_fetch_latch);
+
+                self.state.oam.fetched_pattern_table_low =
+                    self.fetch_sprite_pattern(&sprite, ppu_address_space, timestamp, false);
             }
             7 => {
-                let address = self.state.oam.calculate_sprite_pattern_address(
-                    &sprite,
-                    self.state.cycle_counter.y,
-                    true,
-                );
+                let sprite = OamSprite::from_bytes(self.state.oam.sprite_fetch_latch);
+                let pattern_high =
+                    self.fetch_sprite_pattern(&sprite, ppu_address_space, timestamp, true);
+                let pattern_low = self.state.oam.fetched_pattern_table_low;
+                let is_sprite_zero = sprite_index == 0 && self.state.oam.sprite_zero_in_secondary;
 
-                let pattern_table_high = ppu_address_space
-                    .read_le_value::<_, false>(address as usize, timestamp)
-                    .unwrap();
+                let unit = &mut self.state.oam.sprite_units[sprite_index];
+                unit.x_counter = sprite.position.x;
+                unit.pattern_low = pattern_low;
+                unit.pattern_high = pattern_high;
+                unit.palette_index = sprite.palette_index;
+                unit.behind_background = sprite.behind_background;
+                unit.is_sprite_zero = is_sprite_zero;
 
-                self.state
-                    .oam
-                    .currently_rendering_sprites
-                    .push(CurrentlyRenderingSprite {
-                        oam: sprite,
-                        pattern_table_high,
-                        pattern_table_low: self.state.oam.fetched_pattern_table_low,
-                        is_sprite_zero: sprite_index == 0
-                            && self.state.oam.sprite_zero_in_secondary,
-                    })
-                    .unwrap();
+                self.increment_secondary_oam_address();
             }
             _ => {}
         }
@@ -564,6 +609,11 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         if !self.rendering_enabled() {
             return;
         }
+
+        self.state.background.pattern_low_shift <<= 1;
+        self.state.background.pattern_high_shift =
+            (self.state.background.pattern_high_shift << 1) | 1;
+        self.state.background.attribute_shift <<= 2;
 
         match self.state.cycle_counter.x % 8 {
             1 => {
@@ -594,7 +644,7 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
         self.state.background.fetched_nametable = ppu_address_space
             .read_le_value::<_, false>(address, timestamp)
-            .unwrap();
+            .unwrap_or_default();
     }
 
     #[inline(never)]
@@ -614,7 +664,7 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
         let attribute: u8 = ppu_address_space
             .read_le_value::<_, false>(address, timestamp)
-            .unwrap();
+            .unwrap_or_default();
 
         let attribute_quadrant = Point2::new(coarse.x % 4, coarse.y % 4) / 2;
         let shift = (attribute_quadrant.y * 2 + attribute_quadrant.x) * 2;
@@ -632,7 +682,7 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
         self.state.background.fetched_pattern_table_low = ppu_address_space
             .read_le_value::<_, false>(address as usize, timestamp)
-            .unwrap();
+            .unwrap_or_default();
     }
 
     #[inline(never)]
@@ -645,17 +695,16 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
 
         let pattern_table_high: u8 = ppu_address_space
             .read_le_value::<_, false>(address as usize, timestamp)
-            .unwrap();
+            .unwrap_or_default();
 
-        self.state.background.pattern_low_shift <<= 8;
-        self.state.background.pattern_high_shift <<= 8;
-        self.state.background.attribute_shift <<= 16;
-
-        self.state.background.pattern_low_shift |=
-            u16::from(self.state.background.fetched_pattern_table_low);
-        self.state.background.pattern_high_shift |= u16::from(pattern_table_high);
-        self.state.background.attribute_shift |=
-            u32::from(self.state.background.fetched_attribute) * 0x5555;
+        self.state.background.pattern_low_shift = (self.state.background.pattern_low_shift
+            & 0xff00)
+            | u16::from(self.state.background.fetched_pattern_table_low);
+        self.state.background.pattern_high_shift =
+            (self.state.background.pattern_high_shift & 0xff00) | u16::from(pattern_table_high);
+        self.state.background.attribute_shift = (self.state.background.attribute_shift
+            & 0xffff_0000)
+            | (u32::from(self.state.background.fetched_attribute) * 0x5555);
 
         self.increment_coarse_x();
     }
@@ -683,34 +732,21 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
     }
 
     #[inline]
-    pub fn calculate_sprite_color(&self, sprite: OamSprite, color: u8) -> PpuColorIndex {
+    pub fn calculate_sprite_color(&self, palette_index: u8, color: u8) -> PpuColorIndex {
         let color_bits = color & 0b11;
 
-        self.read_palette_ram(SPRITE_PALETTE_BASE_INDEX + (sprite.palette_index * 4) + color_bits)
+        self.read_palette_ram(SPRITE_PALETTE_BASE_INDEX + (palette_index * 4) + color_bits)
     }
 }
 
 #[inline]
-fn calculate_sprite_color_index(
-    scanline_position_x: u16,
-    sprite: &CurrentlyRenderingSprite,
-) -> Option<u8> {
-    let in_sprite_position = scanline_position_x.checked_sub(u16::from(sprite.oam.position.x))?;
-
-    if in_sprite_position >= 8 {
+fn calculate_sprite_color_index(sprite: &SpriteUnit) -> Option<u8> {
+    if sprite.counting {
         return None;
     }
 
-    let in_sprite_position = if !sprite.oam.flip.x {
-        in_sprite_position
-    } else {
-        7 - in_sprite_position
-    };
+    let low = (sprite.pattern_low >> 7) & 1;
+    let high = (sprite.pattern_high >> 7) & 1;
 
-    let low = (sprite.pattern_table_low >> (7 - in_sprite_position)) & 1;
-    let high = (sprite.pattern_table_high >> (7 - in_sprite_position)) & 1;
-
-    let color_index = (high << 1) | low;
-
-    Some(color_index)
+    Some((high << 1) | low)
 }
