@@ -33,127 +33,205 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
         for quantum in quanta_allocator {
             let timestamp = quantum.midpoint();
 
-            if (0..R::VISIBLE_SCANLINES).contains(&self.state.cycle_counter.y) {
-                self.process_scanline(&mut ppu_address_space, timestamp, false);
+            if self.state.cycle_counter.y < R::VISIBLE_SCANLINES {
+                self.process_visible_scanline(&mut ppu_address_space, timestamp);
+                self.advance_cycle_counter();
             } else if self.state.cycle_counter.y == R::PRERENDER_SCANLINE {
-                self.process_scanline(&mut ppu_address_space, timestamp, true);
-            }
+                self.process_prerender_scanline(&mut ppu_address_space, timestamp);
 
-            if R::SKIPS_DOT_ON_ODD_FRAME
-                && self.state.cycle_counter.y == R::PRERENDER_SCANLINE
-                && self.state.cycle_counter.x == 339
-                && self.state.odd_frame
-                && self.rendering_enabled()
-            {
-                self.state.cycle_counter = Point2::default();
-                self.state.skipped_dot_this_frame = true;
+                if R::SKIPS_DOT_ON_ODD_FRAME
+                    && self.state.cycle_counter.x == 339
+                    && self.state.odd_frame
+                    && self.rendering_enabled()
+                {
+                    self.state.cycle_counter = Point2::default();
+                    self.state.skipped_dot_this_frame = true;
+                } else {
+                    self.advance_cycle_counter();
+                }
             } else {
-                self.state.cycle_counter.x += 1;
-
-                if self.state.cycle_counter.x >= TOTAL_SCANLINE_LENGTH {
-                    self.state.cycle_counter.x = 0;
-                    self.state.cycle_counter.y += 1;
-                }
-
-                if self.state.cycle_counter.y >= R::TOTAL_SCANLINES {
-                    self.state.cycle_counter.y = 0;
-                }
+                self.advance_cycle_counter();
             }
         }
     }
 
     #[inline]
-    pub(super) fn process_scanline(
+    fn advance_cycle_counter(&mut self) {
+        self.state.cycle_counter.x += 1;
+
+        if self.state.cycle_counter.x >= TOTAL_SCANLINE_LENGTH {
+            self.state.cycle_counter.x = 0;
+            self.state.cycle_counter.y += 1;
+
+            if self.state.cycle_counter.y >= R::TOTAL_SCANLINES {
+                self.state.cycle_counter.y = 0;
+            }
+        }
+    }
+
+    #[inline]
+    fn process_visible_scanline(
         &mut self,
         ppu_address_space: &mut AddressSpace<'_>,
         timestamp: Period,
-        is_prerender: bool,
     ) {
-        if self.state.cycle_counter.x == 0 && self.rendering_enabled() {
-            self.process_oam_corruption();
-        }
+        let x = self.state.cycle_counter.x;
+        let rendering_enabled = self.rendering_enabled();
 
-        if is_prerender
-            && let 280..=304 = self.state.cycle_counter.x
-            && self.rendering_enabled()
-        {
-            let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
-            let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
-
-            v.nametable.y = t.nametable.y;
-            v.coarse.y = t.coarse.y;
-            v.fine_y = t.fine_y;
-
-            self.state.vram_address_pointer = u16::from(v);
-        }
-
-        if self.state.cycle_counter.x == 1 && self.rendering_enabled() {
-            self.state.oam.secondary_address = 0;
-            self.state.oam.secondary_overflow = false;
-
-            if !is_prerender {
+        if let 1..=256 = x {
+            if x == 1 && rendering_enabled {
+                self.state.oam.secondary_address = 0;
+                self.state.oam.secondary_overflow = false;
                 self.state.oam.sprite_zero_in_secondary = false;
                 self.state.oam.sprite_evaluation_state = SpriteEvaluationState::Searching;
             }
-        }
 
-        if let 1..=256 = self.state.cycle_counter.x {
-            if !is_prerender {
-                self.render_pixel();
-            }
+            self.render_pixel();
 
-            self.drive_background_pipeline(ppu_address_space, timestamp);
-        }
+            if rendering_enabled {
+                self.drive_background_pipeline(ppu_address_space, timestamp);
 
-        if self.rendering_enabled() {
-            match self.state.cycle_counter.x {
-                0 | 321..=340 if !is_prerender => {
-                    self.state.oam.bus_latch = self
-                        .state
-                        .oam
-                        .secondary_data
-                        .read_le_value(usize::from(self.state.oam.secondary_address));
-                }
-                1..=64 if is_prerender => {
-                    if self.state.cycle_counter.x.is_multiple_of(2) {
-                        self.increment_secondary_oam_address();
+                if x <= 64 {
+                    self.clear_secondary_oam();
+
+                    if x == 64 {
+                        self.state.oam.secondary_address = 0;
+                        self.state.oam.secondary_overflow = false;
+                    }
+                } else {
+                    self.evaluate_sprites();
+
+                    if x == 256 {
+                        self.state.oam.secondary_address = 0;
+                        self.state.oam.secondary_overflow = false;
+                        self.increment_fine_y();
                     }
                 }
-                1..=64 => self.clear_secondary_oam(),
-                65..=256 if !is_prerender => self.evaluate_sprites(),
-                _ => {}
             }
+        } else if rendering_enabled {
+            self.process_visible_hblank(ppu_address_space, timestamp);
+        }
+    }
 
-            if matches!(self.state.cycle_counter.x, 64 | 256) {
-                self.state.oam.secondary_address = 0;
+    fn process_visible_hblank(
+        &mut self,
+        ppu_address_space: &mut AddressSpace<'_>,
+        timestamp: Period,
+    ) {
+        match self.state.cycle_counter.x {
+            0 => {
+                self.process_oam_corruption();
+                self.latch_secondary_oam();
+            }
+            257..=320 => {
+                if self.state.cycle_counter.x == 257 {
+                    self.copy_horizontal_scroll();
+                }
+
+                self.drive_sprite_pipeline(ppu_address_space, timestamp);
+            }
+            321..=336 => {
+                self.latch_secondary_oam();
+                self.drive_background_pipeline(ppu_address_space, timestamp);
+            }
+            337..=340 => {
+                self.latch_secondary_oam();
+
+                if self.state.cycle_counter.x == 340 {
+                    self.state.oam.secondary_overflow = false;
+                    self.arm_sprite_counters();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[cold]
+    fn process_prerender_scanline(
+        &mut self,
+        ppu_address_space: &mut AddressSpace<'_>,
+        timestamp: Period,
+    ) {
+        if !self.rendering_enabled() {
+            return;
+        }
+
+        match self.state.cycle_counter.x {
+            0 => self.process_oam_corruption(),
+            1..=64 => {
+                if self.state.cycle_counter.x == 1 {
+                    self.state.oam.secondary_address = 0;
+                    self.state.oam.secondary_overflow = false;
+                }
+
+                self.drive_background_pipeline(ppu_address_space, timestamp);
+
+                if self.state.cycle_counter.x.is_multiple_of(2) {
+                    self.increment_secondary_oam_address();
+                }
+
+                if self.state.cycle_counter.x == 64 {
+                    self.state.oam.secondary_address = 0;
+                    self.state.oam.secondary_overflow = false;
+                }
+            }
+            65..=256 => {
+                self.drive_background_pipeline(ppu_address_space, timestamp);
+
+                if self.state.cycle_counter.x == 256 {
+                    self.state.oam.secondary_address = 0;
+                    self.state.oam.secondary_overflow = false;
+                    self.increment_fine_y();
+                }
+            }
+            257..=320 => {
+                if self.state.cycle_counter.x == 257 {
+                    self.copy_horizontal_scroll();
+                } else if let 280..=304 = self.state.cycle_counter.x {
+                    self.copy_vertical_scroll();
+                }
+
+                self.drive_sprite_pipeline(ppu_address_space, timestamp);
+            }
+            321..=336 => self.drive_background_pipeline(ppu_address_space, timestamp),
+            340 => {
                 self.state.oam.secondary_overflow = false;
+                self.arm_sprite_counters();
             }
+            _ => {}
         }
+    }
 
-        self.increment_vy();
+    #[inline]
+    fn latch_secondary_oam(&mut self) {
+        self.state.oam.bus_latch = self
+            .state
+            .oam
+            .secondary_data
+            .read_le_value(usize::from(self.state.oam.secondary_address));
+    }
 
-        if self.state.cycle_counter.x == 257 && self.rendering_enabled() {
-            let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
-            let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
+    #[inline]
+    fn copy_horizontal_scroll(&mut self) {
+        let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
+        let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
 
-            v.nametable.x = t.nametable.x;
-            v.coarse.x = t.coarse.x;
+        v.nametable.x = t.nametable.x;
+        v.coarse.x = t.coarse.x;
 
-            self.state.vram_address_pointer = u16::from(v);
-        }
+        self.state.vram_address_pointer = u16::from(v);
+    }
 
-        if let 257..=320 = self.state.cycle_counter.x {
-            self.drive_sprite_pipeline(ppu_address_space, timestamp);
-        }
+    #[inline]
+    fn copy_vertical_scroll(&mut self) {
+        let t = VramAddressPointerContents::from(self.state.shadow_vram_address_pointer);
+        let mut v = VramAddressPointerContents::from(self.state.vram_address_pointer);
 
-        if let 321..=336 = self.state.cycle_counter.x {
-            self.drive_background_pipeline(ppu_address_space, timestamp);
-        }
+        v.nametable.y = t.nametable.y;
+        v.coarse.y = t.coarse.y;
+        v.fine_y = t.fine_y;
 
-        if self.state.cycle_counter.x == 340 && self.rendering_enabled() {
-            self.state.oam.secondary_overflow = false;
-            self.arm_sprite_counters();
-        }
+        self.state.vram_address_pointer = u16::from(v);
     }
 
     #[inline]
@@ -205,7 +283,7 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
             color_index
         };
         let palette = &self.palette[usize::from(self.state.emphasis_index & 0b111)];
-        let clamped_index = (color_index as usize).min(palette.len() - 1);
+        let clamped_index = usize::from(color_index & 0b0011_1111);
 
         self.staging_buffer[Point2::new(scanline_position_x, self.state.cycle_counter.y).cast()] =
             palette[clamped_index];
@@ -282,13 +360,6 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
                 .vram_address_pointer
                 .wrapping_add(u16::from(self.state.vram_address_pointer_increment_amount))
                 & 0b0111_1111_1111_1111;
-        }
-    }
-
-    #[inline]
-    fn increment_vy(&mut self) {
-        if self.state.cycle_counter.x == 256 && self.rendering_enabled() {
-            self.increment_fine_y();
         }
     }
 
@@ -542,15 +613,11 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
     }
 
     #[inline]
-    pub(crate) fn drive_sprite_pipeline(
+    fn drive_sprite_pipeline(
         &mut self,
         ppu_address_space: &mut AddressSpace<'_>,
         timestamp: Period,
     ) {
-        if !self.rendering_enabled() {
-            return;
-        }
-
         self.state.oam.oam_addr = 0;
 
         let position = self.state.cycle_counter.x - 257;
@@ -600,15 +667,11 @@ impl<R: Region, G: GraphicsApi> Ppu<R, G> {
     }
 
     #[inline]
-    pub(crate) fn drive_background_pipeline(
+    fn drive_background_pipeline(
         &mut self,
         ppu_address_space: &mut AddressSpace<'_>,
         timestamp: Period,
     ) {
-        if !self.rendering_enabled() {
-            return;
-        }
-
         self.state.background.pattern_low_shift <<= 1;
         self.state.background.pattern_high_shift =
             (self.state.background.pattern_high_shift << 1) | 1;

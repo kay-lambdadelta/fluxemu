@@ -58,7 +58,7 @@ pub struct SpritePixel {
 #[derive(Serialize, Deserialize, Debug, Default, Clone, Copy)]
 pub struct SpriteUnits {
     pub x_counters: [u8; 8],
-    pub counting: [bool; 8],
+    pub active_mask: [u8; 8],
     pub pattern_low: [u8; 8],
     pub pattern_high: [u8; 8],
     pub palette_index: [u8; 8],
@@ -70,7 +70,7 @@ impl SpriteUnits {
     #[inline]
     pub fn arm_counters(&mut self) {
         for index in 0..8 {
-            self.counting[index] = self.x_counters[index] != 0;
+            self.active_mask[index] = if self.x_counters[index] == 0 { 0xff } else { 0 };
         }
     }
 
@@ -78,7 +78,7 @@ impl SpriteUnits {
     pub fn clock(&mut self, rendering_enabled: bool) {
         if rendering_enabled {
             for index in 0..8 {
-                let active_mask = if self.counting[index] { 0 } else { 0xff };
+                let active_mask = self.active_mask[index];
 
                 self.pattern_low[index] =
                     self.pattern_low[index].wrapping_add(self.pattern_low[index] & active_mask);
@@ -88,9 +88,9 @@ impl SpriteUnits {
         }
 
         for index in 0..8 {
-            let became_zero = self.x_counters[index] == 1;
+            let became_zero = if self.x_counters[index] == 1 { 0xff } else { 0 };
             self.x_counters[index] = self.x_counters[index].saturating_sub(1);
-            self.counting[index] &= !became_zero;
+            self.active_mask[index] |= became_zero;
         }
     }
 
@@ -117,26 +117,20 @@ impl SpriteUnits {
     #[inline]
     pub fn sprite_zero_opaque(&self) -> bool {
         self.sprite_zero
-            && !self.counting[0]
-            && ((self.pattern_low[0] | self.pattern_high[0]) & 0x80) != 0
+            && (self.active_mask[0] & (self.pattern_low[0] | self.pattern_high[0]) & 0x80) != 0
     }
 
     #[inline]
     pub fn active_pixel(&self) -> Option<SpritePixel> {
-        let mut opaque_mask = 0u8;
-
-        for index in 0..8 {
-            let active = !self.counting[index];
-            let opaque = ((self.pattern_low[index] | self.pattern_high[index]) & 0x80) != 0;
-
-            opaque_mask |= u8::from(active && opaque) << index;
-        }
+        let opaque_mask = u64::from_le_bytes(self.active_mask)
+            & (u64::from_le_bytes(self.pattern_low) | u64::from_le_bytes(self.pattern_high))
+            & 0x8080_8080_8080_8080;
 
         if opaque_mask == 0 {
             return None;
         }
 
-        let index = opaque_mask.trailing_zeros() as usize;
+        let index = (opaque_mask.trailing_zeros() >> 3) as usize;
         let low = self.pattern_low[index] >> 7;
         let high = self.pattern_high[index] >> 7;
 
