@@ -64,7 +64,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .from_env_lossy()
             .add_directive("cosmic_text=info".parse().unwrap())
             .add_directive("winit=info".parse().unwrap())
-            .add_directive("egui_wgpu::renderer=off".parse().unwrap()),
+            .add_directive("wgpu_hal::vulkan::adapter=warn".parse().unwrap())
+            .add_directive("egui_wgpu::renderer=error".parse().unwrap())
+            .add_directive("calloop::loop_logic=error".parse().unwrap()),
     );
 
     let stderr_layer = tracing_subscriber::fmt::layer()
