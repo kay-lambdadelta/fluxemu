@@ -72,7 +72,7 @@ nalgebra = {
 }
 nod = { git = "https://github.com/encounter/nod", rev = "ebd80cac99b48a323200d84365e07a58cc27412d" }
 num = { version = "0.4", features = ["serde"] }
-opendal = { version = "0.59", default-features = false }
+opendal = { version = "0.60", default-features = false }
 palette = { version = "0.7", features = ["bytemuck", "named", "serializing"] }
 pathfinding = "4.17"
 percent-encoding = "2.3"

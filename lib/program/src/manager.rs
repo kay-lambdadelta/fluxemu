@@ -218,7 +218,7 @@ impl ProgramManager {
             .await;
 
         for rom_store in &rom_stores.usable {
-            if !rom_store.operator.info().capability().list {
+            if !rom_store.operator.info().capability().list() {
                 tracing::warn!(
                     "ROM store {} cannot list its contents, looking for ROMs known to the program \
                      database in it instead",
