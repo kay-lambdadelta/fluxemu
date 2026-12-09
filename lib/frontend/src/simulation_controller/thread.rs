@@ -270,6 +270,6 @@ fn ring_median<const N: usize>(ring: &ConstGenericRingBuffer<f32, N>) -> f32 {
         *slot = *value;
     }
 
-    values[..len].sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-    values[len / 2]
+    let (_, median, _) = values[..len].select_nth_unstable_by(len / 2, f32::total_cmp);
+    *median
 }

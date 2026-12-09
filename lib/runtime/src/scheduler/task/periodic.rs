@@ -26,7 +26,7 @@ impl<
     MC: FnMut(&mut C, &RuntimeHandle, QuantaAllocator<'_, '_>) + Send + Sync + 'static,
 > Periodic<C, MC>
 {
-    /// Create a new [`Periodic`] task with the given period and callback.
+    /// Create a new [`Periodic`] task with the given period and callback
     pub fn new(period: Period, callback: MC) -> Self {
         assert_ne!(period, Period::ZERO, "Period must not be zero");
 

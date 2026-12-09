@@ -28,6 +28,7 @@ use crate::{
 pub struct Mos6502<V: Variant> {
     pub(crate) state: State,
     pub(crate) config: Config<V>,
+    pub(crate) phi2_offset: Period,
     pub(crate) decode_table: [Mos6502InstructionSet; 256],
     _variant: PhantomData<V>,
 }
@@ -127,6 +128,9 @@ impl<P: Platform, V: Variant> ComponentConfig<P> for Config<V> {
                 Periodic::new(self.period, Self::Component::task),
             );
 
+        let Phi2DutyCycle { high, cycle } = self.phi2_duty_cycle;
+        let phi2_offset = self.period * u128::from(cycle - high) / u128::from(cycle);
+
         let mut component = Mos6502 {
             state: State {
                 a: 0,
@@ -152,6 +156,7 @@ impl<P: Platform, V: Variant> ComponentConfig<P> for Config<V> {
                 interrupt_vector: IRQ_VECTOR,
             },
             config: self,
+            phi2_offset,
             decode_table: core::array::from_fn(|opcode| Mos6502::<V>::decode_opcode(opcode as u8)),
             _variant: PhantomData::<V>,
         };
@@ -365,9 +370,7 @@ impl<V: Variant> Mos6502<V> {
             .unwrap();
 
         for quantum in quanta_allocator {
-            let Phi2DutyCycle { high, cycle } = self.config.phi2_duty_cycle;
-            let timestamp =
-                quantum.start() + quantum.period() * u128::from(cycle - high) / u128::from(cycle);
+            let timestamp = quantum.start() + self.phi2_offset;
             let latch_timestamp = quantum.end();
 
             if self.state.cycle_queue.is_empty() {
