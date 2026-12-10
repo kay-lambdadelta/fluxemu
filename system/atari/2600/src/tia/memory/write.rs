@@ -25,7 +25,7 @@ impl<R: Region, G: GraphicsApi> Tia<R, G> {
                             &self.framebuffer_path,
                             |framebuffer, _| {
                                 self.backend.as_mut().unwrap().commit_staging_buffer(
-                                    self.staging_buffer.as_view(),
+                                    self.staging_buffer.as_view().into_layout().unwrap(),
                                     framebuffer,
                                 );
                             },

@@ -4,7 +4,7 @@ use core::{marker::PhantomData, ops::RangeInclusive};
 use fluxemu_definition_mos6502::{Mos6502, Mos6502Event, Pin, variant::Ricoh2A0x};
 use fluxemu_graphics::{
     api::GraphicsApi,
-    texture::{AsViewTexture, Fixed, OwnedFixedTexture, Texture},
+    texture::{AsViewTexture, Fixed, OwnedTexture, Texture},
 };
 use fluxemu_math::{range::ContiguousRange, rectangle::Rectangle};
 use fluxemu_platform::Platform;
@@ -18,7 +18,9 @@ use fluxemu_runtime::{
     machine::builder::ComponentBuilder,
     memory::{Address, AddressSpaceId, MemoryError, MemoryMapCommand, Permissions, PrivateRam},
     path::ComponentPath,
-    persistence::PersistentComponentState,
+    persistence::{
+        InMemoryState, PersistentComponentState, capture_in_memory_clone, restore_in_memory_take,
+    },
     scheduler::{
         Period,
         event::{Event, EventMode, downcast_event},
@@ -110,7 +112,7 @@ pub struct Ppu<R: Region, G: GraphicsApi> {
     cpu_address_space: AddressSpaceId,
     ppu_address_space: AddressSpaceId,
     processor_path: ComponentPath,
-    staging_buffer: OwnedFixedTexture<Srgba<u8>, { VISIBLE_SCANLINE_LENGTH as usize }, 240>,
+    staging_buffer: OwnedTexture<Srgba<u8>, Fixed<{ VISIBLE_SCANLINE_LENGTH as usize }, 240>>,
     palette: [[Srgba<u8>; 64]; 8],
     path: ComponentPath,
     framebuffer_path: ResourcePath,
@@ -284,6 +286,14 @@ impl<R: Region, G: GraphicsApi> PersistentComponentState<Ppu<R, G>> for State {
 
     fn apply(self, component: &mut Ppu<R, G>) {
         component.state = self;
+    }
+
+    fn capture_in_memory(component: &Ppu<R, G>, slot: &mut Option<Box<dyn InMemoryState>>) -> bool {
+        capture_in_memory_clone(&component.state, slot)
+    }
+
+    fn restore_in_memory(component: &mut Ppu<R, G>, slot: &mut Option<Box<dyn InMemoryState>>) {
+        restore_in_memory_take::<_, Self>(component, slot);
     }
 }
 
@@ -763,10 +773,10 @@ impl<R: Region, G: GraphicsApi> Component for Ppu<R, G> {
                 self.decay_io_latch();
 
                 runtime.write_framebuffer::<G, _>(&self.framebuffer_path, |framebuffer, _| {
-                    self.backend
-                        .as_mut()
-                        .unwrap()
-                        .commit_staging_buffer(self.staging_buffer.as_view(), framebuffer);
+                    self.backend.as_mut().unwrap().commit_staging_buffer(
+                        self.staging_buffer.as_view().into_layout().unwrap(),
+                        framebuffer,
+                    );
                 });
 
                 runtime.schedule_event_relative::<Self>(

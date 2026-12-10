@@ -11,7 +11,10 @@ mod snapshot;
 pub(crate) use archive::ArchiveKind;
 pub use random::PersistentRandomGenerator;
 pub(crate) use section::ComponentCodec;
-pub use section::{PersistentComponentState, Section};
+pub use section::{
+    InMemoryState, PersistentComponentState, Section, capture_in_memory_clone,
+    restore_in_memory_take,
+};
 pub(crate) use snapshot::{ComponentRecord, TaskTiming};
 
 #[derive(Debug, Error)]

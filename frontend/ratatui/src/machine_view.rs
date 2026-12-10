@@ -1,4 +1,4 @@
-use fluxemu_graphics::texture::{CopyMode, OwnedDynamicTexture, RefMutTexture};
+use fluxemu_graphics::texture::{AsViewTexture, CopyMode, OwnedTexture, RefMutTexture};
 use image::{DynamicImage, RgbaImage};
 use nalgebra::Vector2;
 use palette::Srgba;
@@ -29,7 +29,7 @@ impl MachineView {
         area: Rect,
         picker: &Picker,
         refresh: bool,
-        capture_framebuffer: impl FnOnce() -> Option<(OwnedDynamicTexture<Srgba<u8>>, Vector2<f32>)>,
+        capture_framebuffer: impl FnOnce() -> Option<(OwnedTexture<Srgba<u8>>, Vector2<f32>)>,
     ) {
         let is_stale = self
             .encoded_frame
@@ -71,11 +71,13 @@ impl MachineView {
 }
 
 fn scale_to_cells(
-    framebuffer: &OwnedDynamicTexture<Srgba<u8>>,
+    framebuffer: impl AsViewTexture<Srgba<u8>>,
     display_size: Vector2<f32>,
     area: Size,
     font_size: FontSize,
 ) -> DynamicImage {
+    let framebuffer = framebuffer.as_view();
+
     let font_size = Vector2::new(f64::from(font_size.width), f64::from(font_size.height));
     let source_size = display_size.cast::<f64>();
     let available_size =

@@ -4,7 +4,7 @@ use fluxemu_frontend::graphics::GraphicsRuntime;
 use fluxemu_graphics::{
     api::software::Software,
     shader::ShaderSource,
-    texture::{AsViewTexture, CopyMode, CowTexture, OwnedDynamicTexture, RefMutTexture},
+    texture::{AsViewTexture, CopyMode, CowTexture, OwnedTexture, RefMutTexture},
 };
 use fluxemu_runtime::graphics::{DisplayGeometry, GraphicsRequirements};
 use nalgebra::Vector2;
@@ -37,7 +37,7 @@ impl GraphicsRuntime for SoftwareGraphicsRuntime {
 
     fn screenshot<'a>(
         &self,
-        framebuffer: &'a OwnedDynamicTexture<Srgba<u8>>,
+        framebuffer: &'a OwnedTexture<Srgba<u8>>,
     ) -> Option<CowTexture<'a, Srgba<u8>>> {
         Some(framebuffer.as_view().into())
     }
@@ -60,7 +60,7 @@ impl CanvasGraphicsRuntime for SoftwareGraphicsRuntime {
 
     fn present(
         &mut self,
-        framebuffer: &OwnedDynamicTexture<Srgba<u8>>,
+        framebuffer: &OwnedTexture<Srgba<u8>>,
         display_geometry: &DisplayGeometry,
         _shader: Option<&Arc<ShaderSource>>,
     ) -> Result<(), DisplayError> {

@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use fluxemu_graphics::texture::OwnedDynamicTexture;
+use fluxemu_graphics::texture::OwnedTexture;
 use fluxemu_runtime::machine::{ExclusiveRuntimeGuard, Machine};
 use image::{ExtendedColorType, ImageFormat, codecs::webp::WebPEncoder};
 use palette::Srgba;
@@ -24,7 +24,7 @@ pub(crate) fn undo_load_path(directory: &Path) -> PathBuf {
     directory.join(UNDO_LOAD_FILE)
 }
 
-fn encode_screenshot(screenshot: &OwnedDynamicTexture<Srgba<u8>>) -> Option<Vec<u8>> {
+fn encode_screenshot(screenshot: &OwnedTexture<Srgba<u8>>) -> Option<Vec<u8>> {
     let mut output = Vec::new();
 
     WebPEncoder::new_lossless(&mut output)
@@ -40,10 +40,7 @@ fn encode_screenshot(screenshot: &OwnedDynamicTexture<Srgba<u8>>) -> Option<Vec<
     Some(output)
 }
 
-pub(crate) fn read_screenshot(
-    directory: &Path,
-    slot: u8,
-) -> Option<OwnedDynamicTexture<Srgba<u8>>> {
+pub(crate) fn read_screenshot(directory: &Path, slot: u8) -> Option<OwnedTexture<Srgba<u8>>> {
     let bytes = std::fs::read(snapshot_path(directory, slot).with_extension("webp")).ok()?;
 
     let image = image::load_from_memory_with_format(&bytes, ImageFormat::WebP)
@@ -53,7 +50,7 @@ pub(crate) fn read_screenshot(
     let (width, height) = image.dimensions();
     let pixels = bytemuck::pod_collect_to_vec(image.as_raw()).into_boxed_slice();
 
-    Some(OwnedDynamicTexture::from_storage(
+    Some(OwnedTexture::from_storage(
         width as usize,
         height as usize,
         pixels,
@@ -67,7 +64,7 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn write_screenshot(path: &Path, screenshot: Option<OwnedDynamicTexture<Srgba<u8>>>) {
+fn write_screenshot(path: &Path, screenshot: Option<OwnedTexture<Srgba<u8>>>) {
     let encoded = screenshot.as_ref().and_then(encode_screenshot);
 
     let result = match encoded {
@@ -109,9 +106,7 @@ pub(crate) fn store_snapshot(
     directory: PathBuf,
     slot: u8,
     runtime: &Handle,
-    capture_screenshot: impl FnOnce(
-        &ExclusiveRuntimeGuard<'_>,
-    ) -> Option<OwnedDynamicTexture<Srgba<u8>>>,
+    capture_screenshot: impl FnOnce(&ExclusiveRuntimeGuard<'_>) -> Option<OwnedTexture<Srgba<u8>>>,
 ) -> Option<JoinHandle<()>> {
     let mut snapshot = Vec::new();
 

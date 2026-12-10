@@ -123,6 +123,7 @@ pub trait SimpleDisplayBackend: Debug {
         &mut self,
         path: &ResourcePath,
     ) -> Handle<<Self::GraphicsApi as GraphicsApi>::Framebuffer>;
+
     fn commit_staging_buffer(
         &mut self,
         staging_buffer: RefTexture<Srgba<u8>>,

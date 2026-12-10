@@ -1,7 +1,11 @@
-use std::{range::RangeInclusive, sync::Arc};
+use std::{
+    range::RangeInclusive,
+    sync::{Arc, atomic::Ordering},
+};
 
 use fluxemu_math::range::{ContiguousRange, RangeIntersection};
 use num::traits::{FromBytes, ToBytes, ops::bytes::NumBytes};
+use thin_vec::ThinVec;
 
 use super::AddressSpace;
 use crate::{
@@ -11,8 +15,14 @@ use crate::{
         Address, AddressSpaceId, MemoryError, MemoryErrorType, MemoryId, PAGE_SIZE, PageTable,
         PageTableEntry, PageTableTarget,
     },
-    scheduler::Period,
+    scheduler::{Period, SpeculationAborted, SpeculativeSpan},
 };
+
+/// Selects whether a memory read runs directly at a timestamp or speculatively inside a [`SpeculativeSpan`]
+pub enum ReadMode<'a, 'b> {
+    Direct(Period),
+    Speculative(&'a mut SpeculativeSpan<'b>),
+}
 
 impl AddressSpace<'_> {
     /// Read a buffer from an address
@@ -270,6 +280,291 @@ impl AddressSpace<'_> {
         Ok(T::from_be_bytes(&buffer))
     }
 
+    /// Speculatively read a buffer from pure memory without touching any components
+    #[inline]
+    pub fn read_speculative<B: NumBytes + ?Sized>(
+        &mut self,
+        span: &mut SpeculativeSpan<'_>,
+        address: Address,
+        buffer: &mut B,
+    ) -> Result<Result<(), MemoryError>, SpeculationAborted> {
+        span.register_address_space(self.data.id, &self.data.active_speculators)?;
+
+        let page_table = self.data.get_read_table(&self.guard);
+        let width_mask = self.data.width_mask;
+        let buffer = buffer.as_mut();
+
+        if let Some(target) =
+            find_fast_read_target(address & width_mask, buffer.len(), width_mask, page_table)
+        {
+            match target {
+                FastReadTarget::Immutable(bytes) => {
+                    buffer.copy_from_slice(bytes);
+                }
+                FastReadTarget::Memory { destination, id } => {
+                    // SAFETY: `commit` only creates memory entries for registered regions that fit within them, and the access lies within this entry
+                    unsafe {
+                        self.runtime.memory_registry().read(id, destination, buffer);
+                    }
+                }
+            }
+
+            return Ok(Ok(()));
+        }
+
+        match self.read_speculative_slow(span, address, buffer) {
+            Ok(()) => Ok(Ok(())),
+            Err(_) if span.is_aborted() => Err(SpeculationAborted),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    #[cold]
+    fn read_speculative_slow(
+        &mut self,
+        span: &mut SpeculativeSpan<'_>,
+        address: Address,
+        buffer: &mut [u8],
+    ) -> Result<(), MemoryError> {
+        let page_table = self.data.get_read_table(&self.guard);
+
+        for Chunk {
+            address,
+            page_table_slice,
+            buffer: chunk_buffer,
+        } in ChunkIter::new(address, self.data.width_mask, buffer, page_table)
+        {
+            visit_page_entries(
+                address,
+                chunk_buffer,
+                page_table_slice,
+                #[inline]
+                |target, offset, adjusted| {
+                    match target {
+                        PageTableTarget::ImmutableMemory(bytes) => {
+                            let memory_range =
+                                RangeInclusive::from_start_and_length(offset, adjusted.len());
+
+                            // SAFETY: `commit` ensures memory byte entries are the same size as the range they are assigned to
+                            let bytes = unsafe { bytes.get_unchecked(memory_range) };
+
+                            adjusted.copy_from_slice(bytes);
+                        }
+                        PageTableTarget::Memory {
+                            offset: destination_start,
+                            id,
+                        } => {
+                            let destination = destination_start + offset;
+
+                            // SAFETY: `commit` only creates memory entries for registered regions that fit within them
+                            unsafe {
+                                self.runtime
+                                    .memory_registry()
+                                    .read(*id, destination, adjusted);
+                            }
+                        }
+                        PageTableTarget::Component { .. } => {
+                            span.abort();
+                            return Err(MemoryError(ThinVec::new()));
+                        }
+                    }
+
+                    Ok(())
+                },
+            )?;
+        }
+
+        Ok(())
+    }
+
+    /// Speculatively read a little endian value from pure memory without touching components
+    #[inline]
+    pub fn read_le_value_speculative<
+        T: Default + ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+    >(
+        &mut self,
+        span: &mut SpeculativeSpan<'_>,
+        address: Address,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        self.read_le_value_with_seed_speculative(span, address, T::default())
+    }
+
+    /// Speculatively read a little endian value with an initial open-bus seed without touching components
+    #[inline]
+    pub fn read_le_value_with_seed_speculative<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+    >(
+        &mut self,
+        span: &mut SpeculativeSpan<'_>,
+        address: Address,
+        seed: T,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        let mut buffer = seed.to_le_bytes();
+
+        match self.read_speculative(span, address, &mut buffer)? {
+            Ok(()) => Ok(Ok(T::from_le_bytes(&buffer))),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    /// Speculatively read a big endian value from pure memory without touching components
+    #[inline]
+    pub fn read_be_value_speculative<
+        T: Default + ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+    >(
+        &mut self,
+        span: &mut SpeculativeSpan<'_>,
+        address: Address,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        self.read_be_value_with_seed_speculative(span, address, T::default())
+    }
+
+    /// Speculatively read a big endian value with an initial open-bus seed without touching components
+    #[inline]
+    pub fn read_be_value_with_seed_speculative<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+    >(
+        &mut self,
+        span: &mut SpeculativeSpan<'_>,
+        address: Address,
+        seed: T,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        let mut buffer = seed.to_be_bytes();
+        match self.read_speculative(span, address, &mut buffer)? {
+            Ok(()) => Ok(Ok(T::from_be_bytes(&buffer))),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    /// Read a buffer using either a direct timestamp or a [`SpeculativeSpan`] with a single shared fast path
+    #[inline]
+    pub fn read_in_mode<B: NumBytes + ?Sized, const AVOID_SIDE_EFFECTS: bool>(
+        &mut self,
+        mut mode: ReadMode<'_, '_>,
+        address: Address,
+        buffer: &mut B,
+    ) -> Result<Result<(), MemoryError>, SpeculationAborted> {
+        if let ReadMode::Speculative(ref mut span) = mode {
+            span.register_address_space(self.data.id, &self.data.active_speculators)?;
+        }
+
+        let page_table = self.data.get_read_table(&self.guard);
+        let width_mask = self.data.width_mask;
+        let buffer = buffer.as_mut();
+
+        if let Some(target) =
+            find_fast_read_target(address & width_mask, buffer.len(), width_mask, page_table)
+        {
+            match target {
+                FastReadTarget::Immutable(bytes) => {
+                    buffer.copy_from_slice(bytes);
+                }
+                FastReadTarget::Memory { destination, id } => {
+                    // SAFETY: `commit` only creates memory entries for registered regions that fit within them, and the access lies within this entry
+                    unsafe {
+                        self.runtime.memory_registry().read(id, destination, buffer);
+                    }
+                }
+            }
+
+            return Ok(Ok(()));
+        }
+
+        self.read_in_mode_slow::<AVOID_SIDE_EFFECTS>(mode, address, buffer)
+    }
+
+    #[cold]
+    fn read_in_mode_slow<const AVOID_SIDE_EFFECTS: bool>(
+        &mut self,
+        mode: ReadMode<'_, '_>,
+        address: Address,
+        buffer: &mut [u8],
+    ) -> Result<Result<(), MemoryError>, SpeculationAborted> {
+        match mode {
+            ReadMode::Direct(timestamp) => {
+                Ok(self
+                    .read_latched_slow::<AVOID_SIDE_EFFECTS>(address, timestamp, timestamp, buffer))
+            }
+            ReadMode::Speculative(span) => {
+                match self.read_speculative_slow(span, address, buffer) {
+                    Ok(()) => Ok(Ok(())),
+                    Err(_) if span.is_aborted() => Err(SpeculationAborted),
+                    Err(error) => Ok(Err(error)),
+                }
+            }
+        }
+    }
+
+    /// Read a little endian value using either a direct timestamp or a [`SpeculativeSpan`]
+    #[inline]
+    pub fn read_le_value_in_mode<
+        T: Default + ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        mode: ReadMode<'_, '_>,
+        address: Address,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        self.read_le_value_with_seed_in_mode::<T, AVOID_SIDE_EFFECTS>(mode, address, T::default())
+    }
+
+    /// Read a little endian value with an initial open-bus seed using either a direct timestamp or a [`SpeculativeSpan`]
+    #[inline]
+    pub fn read_le_value_with_seed_in_mode<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        mode: ReadMode<'_, '_>,
+        address: Address,
+        seed: T,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        let mut buffer = seed.to_le_bytes();
+        match self.read_in_mode::<_, AVOID_SIDE_EFFECTS>(mode, address, &mut buffer)? {
+            Ok(()) => Ok(Ok(T::from_le_bytes(&buffer))),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    /// Read a big endian value using either a direct timestamp or a [`SpeculativeSpan`]
+    #[inline]
+    pub fn read_be_value_in_mode<
+        T: Default + ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        mode: ReadMode<'_, '_>,
+        address: Address,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        self.read_be_value_with_seed_in_mode::<T, AVOID_SIDE_EFFECTS>(mode, address, T::default())
+    }
+
+    /// Read a big endian value with an initial open-bus seed using either a direct timestamp or a [`SpeculativeSpan`]
+    #[inline]
+    pub fn read_be_value_with_seed_in_mode<
+        T: ToBytes + FromBytes<Bytes = <T as ToBytes>::Bytes>,
+        const AVOID_SIDE_EFFECTS: bool,
+    >(
+        &mut self,
+        mode: ReadMode<'_, '_>,
+        address: Address,
+        seed: T,
+    ) -> Result<Result<T, MemoryError>, SpeculationAborted> {
+        let mut buffer = seed.to_be_bytes();
+        match self.read_in_mode::<_, AVOID_SIDE_EFFECTS>(mode, address, &mut buffer)? {
+            Ok(()) => Ok(Ok(T::from_be_bytes(&buffer))),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    #[cold]
+    fn notify_speculators(&self, timestamp: Period) {
+        let component_registry = self.runtime.component_registry();
+        for id in &self.data.bus_masters {
+            component_registry.synchronize_unless_running(*id, timestamp);
+        }
+    }
+
     /// Write a buffer to an address
     ///
     /// If the target is a component, the component will be advanced to the timestamp before the operation
@@ -282,6 +577,10 @@ impl AddressSpace<'_> {
         current_timestamp: Period,
         buffer: &B,
     ) -> Result<(), MemoryError> {
+        if self.data.active_speculators.load(Ordering::Acquire) != 0 {
+            self.notify_speculators(current_timestamp);
+        }
+
         let page_table = self.data.get_write_table(&self.guard);
         let width_mask = self.data.width_mask;
         let buffer = buffer.as_ref();

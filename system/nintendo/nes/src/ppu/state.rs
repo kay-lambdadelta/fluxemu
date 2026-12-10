@@ -6,7 +6,7 @@ use serde_with::serde_as;
 use crate::ppu::{ColorEmphasis, PALETTE_RAM_SIZE, background::BackgroundState, oam::OamState};
 
 #[serde_as]
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct State {
     pub vblank_nmi_enabled: bool,
     pub greyscale: bool,

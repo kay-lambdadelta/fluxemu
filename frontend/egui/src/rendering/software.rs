@@ -11,7 +11,7 @@ use fluxemu_graphics::{
     api::{GraphicsApi, software::Software},
     shader::ShaderSource,
     texture::{
-        AsViewTexture, AsViewTextureMut, CopyMode, CowTexture, OwnedDynamicTexture, RefMutTexture,
+        AsViewTexture, AsViewTextureMut, CopyMode, CowTexture, Dynamic, OwnedTexture, RefMutTexture,
     },
 };
 use fluxemu_math::rectangle::Rectangle;
@@ -21,11 +21,11 @@ use palette::{Srgb, Srgba, named::BLACK};
 use crate::rendering::EguiCapableGraphicsRuntime;
 
 pub struct FramebufferCallback<P> {
-    framebuffer: OwnedDynamicTexture<P>,
+    framebuffer: OwnedTexture<P>,
 }
 
 impl<P> FramebufferCallback<P> {
-    pub fn new(framebuffer: OwnedDynamicTexture<P>) -> Self {
+    pub fn new(framebuffer: OwnedTexture<P>) -> Self {
         Self { framebuffer }
     }
 }
@@ -137,9 +137,9 @@ impl<D: SoftwareCompatibleDisplayContext> EguiCapableGraphicsRuntime
         _shader: Option<&Arc<ShaderSource>>,
     ) -> PaintCallback {
         let framebuffer =
-            framebuffer.view(display_rectangle.x_range(), display_rectangle.y_range());
+            framebuffer.view::<Dynamic>(display_rectangle.x_range(), display_rectangle.y_range());
 
-        let mut converted_framebuffer = OwnedDynamicTexture::<D::Pixel>::from_value(
+        let mut converted_framebuffer = OwnedTexture::<D::Pixel>::from_value(
             framebuffer.width(),
             framebuffer.height(),
             Srgba::from(BLACK).into(),

@@ -2,7 +2,7 @@ use std::{collections::HashMap, fmt::Debug, ops::RangeInclusive};
 
 use egui::{Color32, FullOutput, TextureId};
 use fluxemu_graphics::texture::{
-    AsViewTexture, AsViewTextureMut, CopyMode, OwnedDynamicTexture, RefMutTexture, StorageMut,
+    AsViewTexture, AsViewTextureMut, CopyMode, Dynamic, OwnedTexture, RefMutTexture, StorageMut,
     Texture,
 };
 use fluxemu_math::{range::ContiguousRange, rectangle::Rectangle};
@@ -173,11 +173,9 @@ impl<T: Intermediate> Renderer<T> {
                 texture_update_offset.y..(texture_update_offset.y + source_texture_view.height());
 
             match destination_texture {
-                StoredTexture::Color(texture) => texture.view_mut(x_range, y_range).map_from(
-                    source_texture_view,
-                    CopyMode::Nearest,
-                    premultiplied_color,
-                ),
+                StoredTexture::Color(texture) => texture
+                    .view_mut::<Dynamic>(x_range, y_range)
+                    .map_from(source_texture_view, CopyMode::Nearest, premultiplied_color),
                 StoredTexture::Alpha(texture) => {
                     let colored_texel_count = image
                         .pixels
@@ -192,7 +190,7 @@ impl<T: Intermediate> Renderer<T> {
                         );
                     }
 
-                    texture.view_mut(x_range, y_range).map_from(
+                    texture.view_mut::<Dynamic>(x_range, y_range).map_from(
                         source_texture_view,
                         CopyMode::Nearest,
                         |color| color.a(),
@@ -390,8 +388,8 @@ fn is_premultiplied_white(color: Color32) -> bool {
 
 #[derive(Debug)]
 enum StoredTexture<T: Intermediate> {
-    Color(OwnedDynamicTexture<PreAlpha<Srgb<Channel<T>>>>),
-    Alpha(OwnedDynamicTexture<u8>),
+    Color(OwnedTexture<PreAlpha<Srgb<Channel<T>>>>),
+    Alpha(OwnedTexture<u8>),
 }
 
 impl<T: Intermediate> StoredTexture<T> {

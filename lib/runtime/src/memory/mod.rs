@@ -3,11 +3,15 @@ use std::{
     fmt::Debug,
     hash::Hash,
     ops::RangeInclusive,
-    sync::{Arc, Mutex, OnceLock, atomic::Ordering},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 
 use bytes::Bytes;
 use fluxemu_math::range::{ContiguousRange, RangeIntersection};
+pub use ops::ReadMode;
 pub use private_ram::PrivateRam;
 use rangemap::{RangeInclusiveMap, RangeInclusiveSet};
 pub(crate) use registry::{
@@ -287,6 +291,7 @@ pub(crate) struct AddressSpaceData {
     master: Mutex<MasterTables>,
     baseline: OnceLock<MasterTables>,
     pub(crate) bus_masters: Vec<ComponentId>,
+    pub(crate) active_speculators: AtomicU32,
 }
 
 impl AddressSpaceData {
@@ -306,6 +311,7 @@ impl AddressSpaceData {
             master: Mutex::default(),
             baseline: OnceLock::new(),
             bus_masters: Vec::new(),
+            active_speculators: AtomicU32::new(0),
         }
     }
 

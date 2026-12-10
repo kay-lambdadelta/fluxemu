@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use fluxemu_graphics::texture::{AsViewTexture, Storage, StorageMut, Texture};
+use fluxemu_graphics::texture::{AsViewTexture, Dynamic, Storage, StorageMut, Texture};
 use fluxemu_math::{range::ContiguousRange, rectangle::Rectangle};
 use nalgebra::{Point2, SMatrix, Vector2, Vector3};
 use palette::{
@@ -66,7 +66,7 @@ pub fn fill_quad<
     let rect = Rectangle::from_min_and_max(min.map(I::to_index), max.map(I::to_index));
 
     target_texture
-        .view_mut(rect.x_range(), rect.y_range())
+        .view_mut::<Dynamic>(rect.x_range(), rect.y_range())
         .fill(solid_quad.color.into_format().into());
 }
 
@@ -227,8 +227,8 @@ pub fn fill_triangle<
 
         // This power of two iterator forcing constant run lengths makes very efficient simd code
         for len in PowerOfTwoIter::new(x_range.len(), batch_size) {
-            let target_row =
-                destination_texture.view_mut(RangeInclusive::from_start_and_length(x, len), y..=y);
+            let target_row = destination_texture
+                .view_mut::<Dynamic>(RangeInclusive::from_start_and_length(x, len), y..=y);
 
             match len {
                 32 => pixel_rounds::<32, P, I, S>(

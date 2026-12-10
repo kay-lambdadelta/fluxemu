@@ -1,3 +1,5 @@
+use core::ops::Range;
+
 use fluxemu_math::rectangle::Rectangle;
 use nalgebra::{Point2, Vector2};
 use sealed::sealed;
@@ -7,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub trait Layout: Copy {
     fn view(&self) -> Rectangle<usize>;
     fn storage_size(&self) -> Vector2<usize>;
+    fn from_subview(view: Rectangle<usize>, storage_size: Vector2<usize>) -> (Self, Range<usize>);
 
     #[inline]
     fn width(&self) -> usize {
@@ -76,6 +79,13 @@ impl Layout for Dynamic {
     fn storage_size(&self) -> Vector2<usize> {
         self.storage_size
     }
+
+    #[inline]
+    fn from_subview(view: Rectangle<usize>, storage_size: Vector2<usize>) -> (Self, Range<usize>) {
+        let len = storage_size.x * storage_size.y;
+
+        (Self { view, storage_size }, 0..len)
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +101,29 @@ impl<const WIDTH: usize, const HEIGHT: usize> Layout for Fixed<WIDTH, HEIGHT> {
     #[inline]
     fn storage_size(&self) -> Vector2<usize> {
         Vector2::new(WIDTH, HEIGHT)
+    }
+
+    #[inline]
+    fn from_subview(view: Rectangle<usize>, storage_size: Vector2<usize>) -> (Self, Range<usize>) {
+        assert_eq!(
+            view.width(),
+            WIDTH,
+            "fixed view width ({WIDTH}) must match requested width ({})",
+            view.width()
+        );
+        assert_eq!(
+            view.height(),
+            HEIGHT,
+            "fixed view height ({HEIGHT}) must match requested height ({})",
+            view.height()
+        );
+        assert!(
+            HEIGHT <= 1 || (view.min.x == 0 && WIDTH == storage_size.x),
+            "fixed subview must be contiguous in parent storage"
+        );
+
+        let offset = view.min.y * storage_size.x + view.min.x;
+        (Self, offset..offset + WIDTH * HEIGHT)
     }
 
     #[inline]

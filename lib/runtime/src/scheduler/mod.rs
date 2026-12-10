@@ -1,10 +1,20 @@
-use std::{fmt::Debug, sync::Mutex};
+use std::{
+    borrow::Cow,
+    fmt::Debug,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 use fixed::{FixedU128, types::extra::U64};
+use thiserror::Error;
 
 use crate::{
     ComponentPath, DispatchGuard, RuntimeHandle,
-    component::ComponentRegistry,
+    component::{Component, ComponentCheckpoint, ComponentRegistry},
+    memory::{AddressSpaceId, ReadMode},
+    persistence::{Section, TaskTiming},
     scheduler::queue::{Generation, PreemptionSignal, Queue},
 };
 
@@ -50,9 +60,13 @@ pub type Period = FixedU128<U64>;
 #[derive(Debug)]
 pub struct Context<'a> {
     pub(crate) runtime: &'a RuntimeHandle,
+    pub(crate) task_name: Cow<'static, str>,
     pub(crate) target_timestamp: Period,
     pub(crate) current_timestamp: &'a mut Period,
     pub(crate) required_next_allocation: &'a mut Period,
+    pub(crate) last_requeued_deadline: Period,
+    pub(crate) hazard_until: &'a mut Option<Period>,
+    pub(crate) checkpoint: &'a mut Option<ComponentCheckpoint>,
     pub(crate) isolated: Option<&'a ComponentPath>,
 }
 
@@ -70,13 +84,15 @@ impl<'a> Context<'a> {
         let last_seen_generation = preemption_signal.generation();
         let current_timestamp = *self.current_timestamp;
         let half_period = period / 2;
-        let budget = rebudget(self, u32::MAX, current_timestamp, period);
+        let stop_time = compute_stop_time(self);
+        let budget = quanta_acting_before(current_timestamp, period, stop_time);
 
         QuantaAllocator {
             period,
             half_period,
             current_midpoint: current_timestamp.wrapping_add(half_period),
             budget,
+            stop_time,
             last_seen_generation,
             quantum_in_progress: false,
             preemption_signal,
@@ -92,6 +108,7 @@ pub struct QuantaAllocator<'b, 'a> {
     half_period: Period,
     current_midpoint: Period,
     budget: u32,
+    stop_time: Period,
     last_seen_generation: Generation,
     quantum_in_progress: bool,
     preemption_signal: &'a PreemptionSignal,
@@ -164,12 +181,8 @@ impl Iterator for QuantaAllocator<'_, '_> {
         let current_generation = self.preemption_signal.generation();
         if current_generation != self.last_seen_generation {
             self.last_seen_generation = current_generation;
-            self.budget = rebudget(
-                self.context,
-                self.budget,
-                self.current_timestamp(),
-                self.period,
-            );
+            let current_timestamp = self.current_timestamp();
+            self.refresh_stop_time(current_timestamp);
         }
 
         if self.budget != 0 {
@@ -210,7 +223,311 @@ impl Drop for QuantaAllocator<'_, '_> {
     }
 }
 
+/// Error returned when a speculative execution span must abort and fall back to a smaller step
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("Speculative execution aborted")]
+pub struct SpeculationAborted;
+
+/// Scoped token proving execution is inside a speculative [`QuantaAllocator::run`] span
+pub struct SpeculativeSpan<'a> {
+    period: Period,
+    start: Period,
+    aborted: bool,
+    last_address_space: Option<AddressSpaceId>,
+    touched_address_spaces: &'a mut Vec<AddressSpaceId>,
+}
+
+impl SpeculativeSpan<'_> {
+    /// Duration of this speculative span
+    #[inline]
+    pub fn period(&self) -> Period {
+        self.period
+    }
+
+    /// Start timestamp of this speculative span
+    #[inline]
+    pub fn start(&self) -> Period {
+        self.start
+    }
+
+    /// Explicitly mark this speculative span as aborted so the runtime restores the checkpoint
+    #[inline]
+    pub fn abort(&mut self) {
+        self.aborted = true;
+        self.last_address_space = None;
+    }
+
+    #[inline]
+    pub(crate) fn is_aborted(&self) -> bool {
+        self.aborted
+    }
+
+    #[inline]
+    pub(crate) fn register_address_space(
+        &mut self,
+        id: AddressSpaceId,
+        active_speculators: &AtomicU32,
+    ) -> Result<(), SpeculationAborted> {
+        if self.last_address_space == Some(id) {
+            return Ok(());
+        }
+
+        self.register_address_space_slow(id, active_speculators)
+    }
+
+    #[cold]
+    fn register_address_space_slow(
+        &mut self,
+        id: AddressSpaceId,
+        active_speculators: &std::sync::atomic::AtomicU32,
+    ) -> Result<(), SpeculationAborted> {
+        if self.aborted {
+            return Err(SpeculationAborted);
+        }
+
+        if !self.touched_address_spaces.contains(&id) {
+            active_speculators.fetch_add(1, Ordering::AcqRel);
+            self.touched_address_spaces.push(id);
+        }
+        self.last_address_space = Some(id);
+        Ok(())
+    }
+}
+
+/// Execution context passed to the [`QuantaAllocator::run`] closure
+pub struct StepContext<'a, 'b> {
+    quantum: Quantum,
+    span: Option<&'a mut SpeculativeSpan<'b>>,
+}
+
+impl<'b> StepContext<'_, 'b> {
+    /// Timing quantum allocated for this step
+    #[inline]
+    pub fn quantum(&self) -> Quantum {
+        self.quantum
+    }
+
+    /// Returns `true` if this step is executing speculatively
+    #[inline]
+    pub fn is_speculative(&self) -> bool {
+        self.span.is_some()
+    }
+
+    /// Returns a [`ReadMode`] for memory reads in this step
+    #[inline]
+    pub fn read_mode(&mut self) -> ReadMode<'_, 'b> {
+        match &mut self.span {
+            Some(span) => ReadMode::Speculative(span),
+            None => ReadMode::Direct(self.quantum.midpoint()),
+        }
+    }
+
+    /// Returns the active [`SpeculativeSpan`] if this step is speculative
+    #[inline]
+    pub fn as_speculative(&mut self) -> Option<&mut SpeculativeSpan<'b>> {
+        self.span.as_deref_mut()
+    }
+}
+
 impl QuantaAllocator<'_, '_> {
+    /// Base period configured for this allocator
+    #[inline]
+    pub fn period(&self) -> Period {
+        self.period
+    }
+
+    pub fn run<C: Component, S, I: IntoIterator<Item = (S, Period), IntoIter: Clone>>(
+        &mut self,
+        component: &mut C,
+        mut non_speculative: impl FnMut(&C) -> (S, Period),
+        mut speculative_variants: impl FnMut(&C) -> I,
+        mut body: impl FnMut(&mut C, S, StepContext<'_, '_>) -> Result<(), SpeculationAborted>,
+    ) {
+        if core::mem::take(&mut self.quantum_in_progress) {
+            self.current_midpoint = self.current_midpoint.wrapping_add(self.period);
+            let current_timestamp = self.current_timestamp();
+            self.write_back(current_timestamp);
+            DispatchGuard::advance(current_timestamp);
+        }
+
+        let mut current_timestamp = self.current_timestamp();
+        let mut advanced = false;
+        let mut task_name_synced = false;
+
+        'steps: loop {
+            let current_generation = self.preemption_signal.generation();
+            if current_generation != self.last_seen_generation {
+                self.last_seen_generation = current_generation;
+                self.refresh_stop_time(current_timestamp);
+            }
+
+            let delta = self.stop_time.saturating_sub(current_timestamp);
+
+            let (base_specifier, base_period) = non_speculative(component);
+            if base_period == Period::ZERO {
+                break;
+            }
+            let base_half_period = base_period / 2;
+            let base_upper_half = base_period - base_half_period;
+
+            if base_half_period >= delta {
+                break;
+            }
+
+            let mut last_aborted_end: Option<_> = None;
+
+            let in_hazard = if let Some(until) = *self.context.hazard_until {
+                if current_timestamp < until {
+                    true
+                } else {
+                    *self.context.hazard_until = None;
+                    false
+                }
+            } else {
+                false
+            };
+
+            if !in_hazard {
+                let step_variants = speculative_variants(component).into_iter();
+                let mut max_allowed_period: Option<_> = None;
+
+                loop {
+                    let Some((specifier, variant_period)) = step_variants
+                        .clone()
+                        .filter(|(_, period)| {
+                            assert!(
+                                base_period < *period,
+                                "Non-speculative step period ({base_period}) must be smaller than \
+                                 speculative step period ({period})"
+                            );
+                            max_allowed_period.is_none_or(|max| *period <= max)
+                                && period.saturating_sub(base_upper_half) < delta
+                        })
+                        .max_by_key(|(_, period)| *period)
+                    else {
+                        break;
+                    };
+
+                    let runtime = self.context.runtime;
+                    let checkpoint = self
+                        .context
+                        .checkpoint
+                        .get_or_insert_with(ComponentCheckpoint::new);
+
+                    if !<C::Snapshot as Section<C>>::capture_in_memory(
+                        component,
+                        &mut checkpoint.state,
+                    ) {
+                        break;
+                    }
+
+                    checkpoint.active = false;
+
+                    let half_variant = variant_period / 2;
+                    let end_timestamp = current_timestamp.wrapping_add(variant_period);
+                    let quantum = Quantum {
+                        midpoint: current_timestamp.wrapping_add(half_variant),
+                        period: variant_period,
+                        half_period: half_variant,
+                    };
+
+                    let last_address_space = checkpoint.touched_address_spaces.first().copied();
+                    let mut span = SpeculativeSpan {
+                        period: variant_period,
+                        start: current_timestamp,
+                        aborted: false,
+                        last_address_space,
+                        touched_address_spaces: &mut checkpoint.touched_address_spaces,
+                    };
+
+                    let result = body(
+                        component,
+                        specifier,
+                        StepContext {
+                            quantum,
+                            span: Some(&mut span),
+                        },
+                    );
+                    let aborted = span.aborted || result.is_err();
+
+                    if aborted {
+                        abort_speculative_step(component, checkpoint, runtime);
+                        last_aborted_end = Some(end_timestamp);
+                        max_allowed_period = Some(variant_period.saturating_sub(Period::DELTA));
+                        continue;
+                    }
+
+                    if !task_name_synced {
+                        if checkpoint.task_name != self.context.task_name {
+                            checkpoint.task_name = self.context.task_name.clone();
+                        }
+                        task_name_synced = true;
+                    }
+                    checkpoint.timing = TaskTiming {
+                        current_timestamp,
+                        required_next_allocation: self.period,
+                        last_requeued_deadline: self.context.last_requeued_deadline,
+                    };
+                    checkpoint.speculative_until = end_timestamp.wrapping_sub(base_upper_half);
+                    checkpoint.active = true;
+
+                    current_timestamp = end_timestamp;
+                    advanced = true;
+                    continue 'steps;
+                }
+            }
+
+            if let Some(aborted_end) = last_aborted_end {
+                *self.context.hazard_until = Some(aborted_end);
+            }
+
+            if let Some(checkpoint) = self.context.checkpoint.as_mut()
+                && checkpoint.active
+            {
+                checkpoint.release_speculators(self.context.runtime);
+                checkpoint.active = false;
+            }
+
+            let end_timestamp = current_timestamp.wrapping_add(base_period);
+            let quantum = Quantum {
+                midpoint: current_timestamp.wrapping_add(base_half_period),
+                period: base_period,
+                half_period: base_half_period,
+            };
+
+            DispatchGuard::advance(quantum.midpoint);
+            let result = body(
+                component,
+                base_specifier,
+                StepContext {
+                    quantum,
+                    span: None,
+                },
+            );
+            debug_assert!(
+                result.is_ok(),
+                "Non-speculative base step returned SpeculationAborted"
+            );
+
+            current_timestamp = end_timestamp;
+            advanced = true;
+        }
+
+        self.current_midpoint = current_timestamp.wrapping_add(self.half_period);
+        self.budget = quanta_acting_before(current_timestamp, self.period, self.stop_time);
+        self.write_back(current_timestamp);
+        if advanced {
+            DispatchGuard::advance(current_timestamp);
+        }
+    }
+
+    #[cold]
+    fn refresh_stop_time(&mut self, current_timestamp: Period) {
+        self.stop_time = self.stop_time.min(compute_stop_time(self.context));
+        let new_budget = quanta_acting_before(current_timestamp, self.period, self.stop_time);
+        self.budget = self.budget.min(new_budget);
+    }
+
     #[inline]
     fn current_timestamp(&self) -> Period {
         self.current_midpoint.wrapping_sub(self.half_period)
@@ -224,8 +541,19 @@ impl QuantaAllocator<'_, '_> {
 }
 
 #[cold]
-#[inline(never)]
-fn rebudget(context: &Context<'_>, budget: u32, current_timestamp: Period, period: Period) -> u32 {
+fn abort_speculative_step<C: Component>(
+    component: &mut C,
+    checkpoint: &mut ComponentCheckpoint,
+    runtime: &RuntimeHandle,
+) {
+    checkpoint.release_speculators(runtime);
+    <C::Snapshot as Section<C>>::restore_in_memory(component, &mut checkpoint.state);
+    component.state_restored();
+    checkpoint.active = false;
+}
+
+#[cold]
+fn compute_stop_time(context: &Context<'_>) -> Period {
     let mut stop_time = context.target_timestamp;
 
     let queue = &context.runtime.machine().scheduler.queue;
@@ -240,8 +568,5 @@ fn rebudget(context: &Context<'_>, budget: u32, current_timestamp: Period, perio
         stop_time = stop_time.min(next_event);
     }
 
-    // Recalculate budget
-    let new_budget = quanta_acting_before(current_timestamp, period, stop_time);
-
-    budget.min(new_budget)
+    stop_time
 }

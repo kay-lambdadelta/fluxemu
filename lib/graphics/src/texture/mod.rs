@@ -17,12 +17,10 @@ pub mod layout;
 
 pub use layout::{Dynamic, Fixed, Layout};
 
-pub type OwnedDynamicTexture<T> = Texture<Box<[T]>>;
-pub type OwnedFixedTexture<T, const WIDTH: usize, const HEIGHT: usize> =
-    Texture<Box<[T]>, Fixed<WIDTH, HEIGHT>>;
-pub type RefTexture<'a, T> = Texture<&'a [T]>;
-pub type RefMutTexture<'a, T> = Texture<&'a mut [T]>;
-pub type CowTexture<'a, T> = Texture<Cow<'a, [T]>>;
+pub type OwnedTexture<T, LAYOUT = Dynamic> = Texture<Box<[T]>, LAYOUT>;
+pub type RefTexture<'a, T, LAYOUT = Dynamic> = Texture<&'a [T], LAYOUT>;
+pub type RefMutTexture<'a, T, LAYOUT = Dynamic> = Texture<&'a mut [T], LAYOUT>;
+pub type CowTexture<'a, T, LAYOUT = Dynamic> = Texture<Cow<'a, [T]>, LAYOUT>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -237,34 +235,35 @@ impl<STORAGE: Storage, LAYOUT: Layout> Texture<STORAGE, LAYOUT> {
 
     /// Produce a same sized or smaller view borrowing from this textures storage
     #[inline]
-    pub fn view(
+    pub fn view<ViewLayout: Layout>(
         &self,
         x: impl RangeBounds<usize>,
         y: impl RangeBounds<usize>,
-    ) -> RefTexture<'_, STORAGE::Pixel> {
+    ) -> RefTexture<'_, STORAGE::Pixel, ViewLayout> {
         let (x0, x1) = resolve_range(x, self.width());
         let (y0, y1) = resolve_range(y, self.height());
 
         let view = self.layout.view();
         let start = Point2::new(view.min.x + x0, view.min.y + y0);
         let end = Point2::new(view.min.x + x1, view.min.y + y1);
+        let (layout, range) = ViewLayout::from_subview(
+            Rectangle::from_min_and_max(start, end),
+            self.layout.storage_size(),
+        );
 
         Texture {
-            storage: &self.storage,
-            layout: Dynamic {
-                view: Rectangle::from_min_and_max(start, end),
-                storage_size: self.layout.storage_size(),
-            },
+            storage: &self.storage[range],
+            layout,
         }
     }
 
     /// Produce a same sized or smaller view mutably borrowing from this textures storage
     #[inline]
-    pub fn view_mut(
+    pub fn view_mut<ViewLayout: Layout>(
         &mut self,
         x: impl RangeBounds<usize>,
         y: impl RangeBounds<usize>,
-    ) -> RefMutTexture<'_, STORAGE::Pixel>
+    ) -> RefMutTexture<'_, STORAGE::Pixel, ViewLayout>
     where
         STORAGE: StorageMut,
     {
@@ -274,13 +273,14 @@ impl<STORAGE: Storage, LAYOUT: Layout> Texture<STORAGE, LAYOUT> {
         let view = self.layout.view();
         let start = Point2::new(view.min.x + x0, view.min.y + y0);
         let end = Point2::new(view.min.x + x1, view.min.y + y1);
+        let (layout, range) = ViewLayout::from_subview(
+            Rectangle::from_min_and_max(start, end),
+            self.layout.storage_size(),
+        );
 
         Texture {
-            storage: &mut self.storage,
-            layout: Dynamic {
-                view: Rectangle::from_min_and_max(start, end),
-                storage_size: self.layout.storage_size(),
-            },
+            storage: &mut self.storage[range],
+            layout,
         }
     }
 
@@ -609,6 +609,21 @@ impl<STORAGE: Storage, LAYOUT: Layout> Texture<STORAGE, LAYOUT> {
     pub fn view_rect(&self) -> Rectangle<usize> {
         self.layout.view()
     }
+
+    #[inline]
+    pub fn into_layout<NewLayout: Layout>(self) -> Option<Texture<STORAGE, NewLayout>> {
+        let (layout, range) =
+            NewLayout::from_subview(self.layout.view(), self.layout.storage_size());
+
+        if range != (0..self.storage.len()) {
+            return None;
+        }
+
+        Some(Texture {
+            layout,
+            storage: self.storage,
+        })
+    }
 }
 
 impl<'a, T> RefTexture<'a, T> {
@@ -734,7 +749,7 @@ impl<T, LAYOUT: Layout> Texture<Box<[T]>, LAYOUT> {
         const {
             assert!(
                 size_of::<T>() == size_of::<T2>(),
-                "Cannot cast OwnedDynamicTexture between pixel types of different sizes"
+                "Cannot cast OwnedTexture between pixel types of different sizes"
             );
         }
 
@@ -775,9 +790,9 @@ impl<STORAGE: StorageMut, LAYOUT: Layout, P: Into<Point2<usize>>> IndexMut<P>
     }
 }
 
-impl<'a, T: Clone> From<RefTexture<'a, T>> for CowTexture<'a, T> {
+impl<'a, T: Clone, LAYOUT: Layout> From<RefTexture<'a, T, LAYOUT>> for CowTexture<'a, T, LAYOUT> {
     #[inline]
-    fn from(texture: RefTexture<'a, T>) -> Self {
+    fn from(texture: RefTexture<'a, T, LAYOUT>) -> Self {
         Texture {
             layout: texture.layout,
             storage: Cow::Borrowed(texture.storage),
@@ -785,9 +800,9 @@ impl<'a, T: Clone> From<RefTexture<'a, T>> for CowTexture<'a, T> {
     }
 }
 
-impl<T: Clone> From<OwnedDynamicTexture<T>> for CowTexture<'_, T> {
+impl<T: Clone, LAYOUT: Layout> From<OwnedTexture<T, LAYOUT>> for CowTexture<'_, T, LAYOUT> {
     #[inline]
-    fn from(texture: OwnedDynamicTexture<T>) -> Self {
+    fn from(texture: OwnedTexture<T, LAYOUT>) -> Self {
         Texture {
             layout: texture.layout,
             storage: Cow::Owned(texture.storage.into()),
@@ -795,8 +810,8 @@ impl<T: Clone> From<OwnedDynamicTexture<T>> for CowTexture<'_, T> {
     }
 }
 
-impl<T: Clone> CowTexture<'_, T> {
-    pub fn into_owned(self) -> OwnedDynamicTexture<T> {
+impl<T: Clone, LAYOUT: Layout> CowTexture<'_, T, LAYOUT> {
+    pub fn into_owned(self) -> OwnedTexture<T, LAYOUT> {
         Texture {
             layout: self.layout,
             storage: self.storage.into_owned().into_boxed_slice(),
@@ -835,48 +850,51 @@ pub enum CopyMode {
     Nearest,
 }
 
-pub trait AsViewTexture<P> {
-    fn as_view(&self) -> RefTexture<'_, P>;
+pub trait AsViewTexture<P, LAYOUT: Layout = Dynamic> {
+    fn as_view(&self) -> RefTexture<'_, P, LAYOUT>;
 }
-impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P> for Texture<STORAGE, LAYOUT> {
-    #[inline]
-    fn as_view(&self) -> RefTexture<'_, P> {
-        self.view(.., ..)
-    }
-}
-impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P>
-    for &Texture<STORAGE, LAYOUT>
+impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P, LAYOUT>
+    for Texture<STORAGE, LAYOUT>
 {
     #[inline]
-    fn as_view(&self) -> RefTexture<'_, P> {
-        self.view(.., ..)
-    }
-}
-impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P>
-    for &mut Texture<STORAGE, LAYOUT>
-{
-    #[inline]
-    fn as_view(&self) -> RefTexture<'_, P> {
+    fn as_view(&self) -> RefTexture<'_, P, LAYOUT> {
         self.view(.., ..)
     }
 }
 
-pub trait AsViewTextureMut<P>: AsViewTexture<P> {
-    fn as_view_mut(&mut self) -> RefMutTexture<'_, P>;
-}
-impl<P, STORAGE: StorageMut<Pixel = P>, LAYOUT: Layout> AsViewTextureMut<P>
-    for Texture<STORAGE, LAYOUT>
+impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P, LAYOUT>
+    for &Texture<STORAGE, LAYOUT>
 {
     #[inline]
-    fn as_view_mut(&mut self) -> RefMutTexture<'_, P> {
-        self.view_mut(.., ..)
+    fn as_view(&self) -> RefTexture<'_, P, LAYOUT> {
+        self.view(.., ..)
     }
 }
-impl<P, STORAGE: StorageMut<Pixel = P>, LAYOUT: Layout> AsViewTextureMut<P>
+impl<P, STORAGE: Storage<Pixel = P>, LAYOUT: Layout> AsViewTexture<P, LAYOUT>
     for &mut Texture<STORAGE, LAYOUT>
 {
     #[inline]
-    fn as_view_mut(&mut self) -> RefMutTexture<'_, P> {
+    fn as_view(&self) -> RefTexture<'_, P, LAYOUT> {
+        self.view(.., ..)
+    }
+}
+
+pub trait AsViewTextureMut<P, LAYOUT: Layout = Dynamic>: AsViewTexture<P, LAYOUT> {
+    fn as_view_mut(&mut self) -> RefMutTexture<'_, P, LAYOUT>;
+}
+impl<P, STORAGE: StorageMut<Pixel = P>, LAYOUT: Layout> AsViewTextureMut<P, LAYOUT>
+    for Texture<STORAGE, LAYOUT>
+{
+    #[inline]
+    fn as_view_mut(&mut self) -> RefMutTexture<'_, P, LAYOUT> {
+        self.view_mut(.., ..)
+    }
+}
+impl<P, STORAGE: StorageMut<Pixel = P>, LAYOUT: Layout> AsViewTextureMut<P, LAYOUT>
+    for &mut Texture<STORAGE, LAYOUT>
+{
+    #[inline]
+    fn as_view_mut(&mut self) -> RefMutTexture<'_, P, LAYOUT> {
         self.view_mut(.., ..)
     }
 }

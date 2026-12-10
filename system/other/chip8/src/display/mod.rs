@@ -2,7 +2,7 @@ use std::fmt::{Debug, Display};
 
 use fluxemu_graphics::{
     api::GraphicsApi,
-    texture::{AsViewTexture, CopyMode, OwnedDynamicTexture, Texture},
+    texture::{AsViewTexture, CopyMode, Dynamic, OwnedTexture, Texture},
 };
 use fluxemu_platform::Platform;
 use fluxemu_runtime::{
@@ -37,7 +37,7 @@ const HIRES: Vector2<u8> = Vector2::new(128, 64);
 pub struct State {
     /// The cpu reads this to see if it can continue execution post draw call
     vsync_occurred: bool,
-    staging_buffer: OwnedDynamicTexture<Srgba<u8>>,
+    staging_buffer: OwnedTexture<Srgba<u8>>,
     hires: bool,
 }
 
@@ -73,7 +73,7 @@ impl<G: GraphicsApi> Chip8Display<G> {
             Texture::from_value(HIRES.x as usize, HIRES.y as usize, BLACK.into());
 
         new_staging_buffer
-            .view_mut(
+            .view_mut::<Dynamic>(
                 0..self.state.staging_buffer.width(),
                 0..self.state.staging_buffer.height(),
             )

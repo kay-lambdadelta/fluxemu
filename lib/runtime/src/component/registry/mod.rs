@@ -22,8 +22,7 @@ use crate::{
 };
 
 mod handle;
-
-pub(crate) use handle::TaskEntry;
+pub(crate) use handle::{ComponentCheckpoint, TaskEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interaction<T, S = ()> {
@@ -81,6 +80,7 @@ impl ComponentRegistryData {
                 data: Some(MutableData {
                     component: Box::new(component),
                     tasks: tasks.into_iter().collect(),
+                    checkpoint: None,
                 }),
                 path: path.clone(),
             },
@@ -172,6 +172,7 @@ impl<'a> ComponentRegistry<'a> {
         self.synchronize_component(id, target_timestamp);
 
         let mut data = self.take_component_data(id);
+        self.commit_checkpoint(&mut data);
         let _guard = DispatchGuard::enter(id, target_timestamp);
 
         callback(data.component.as_mut())
@@ -240,6 +241,7 @@ impl<'a> ComponentRegistry<'a> {
 
         let interaction = {
             let mut data = self.take_component_data(id);
+            self.commit_checkpoint(&mut data);
             let _guard = DispatchGuard::enter(id, start_timestamp);
 
             start(data.component.as_mut())
@@ -256,6 +258,7 @@ impl<'a> ComponentRegistry<'a> {
                 };
 
                 let mut data = self.take_component_data(id);
+                self.commit_checkpoint(&mut data);
                 let _guard = DispatchGuard::enter(id, finish_timestamp);
 
                 finish(data.component.as_mut(), state)
@@ -320,6 +323,7 @@ impl<'a> ComponentRegistry<'a> {
 
             if let Some(event) = queue.take_event_for(&path, deadline) {
                 let mut data = self.take_component_data(id);
+                self.rollback_or_commit_checkpoint(&mut data, &path, deadline);
                 let _guard = DispatchGuard::enter(id, deadline);
 
                 data.component.handle_event(event);
@@ -329,9 +333,10 @@ impl<'a> ComponentRegistry<'a> {
 
     fn run_tasks_isolated(&self, id: ComponentId, path: &ComponentPath, target_timestamp: Period) {
         let mut data = self.take_component_data(id);
+        self.rollback_or_commit_checkpoint(&mut data, path, target_timestamp);
         let data_mut = &mut *data;
 
-        for entry in data_mut.tasks.values_mut() {
+        for (name, entry) in &mut data_mut.tasks {
             if acts_before(
                 entry.current_timestamp,
                 entry.required_next_allocation,
@@ -341,9 +346,13 @@ impl<'a> ComponentRegistry<'a> {
 
                 let mut context = Context {
                     runtime: self.runtime,
+                    task_name: name.clone(),
                     current_timestamp: &mut entry.current_timestamp,
                     target_timestamp,
                     required_next_allocation: &mut entry.required_next_allocation,
+                    last_requeued_deadline: entry.last_requeued_deadline,
+                    hazard_until: &mut entry.hazard_until,
+                    checkpoint: &mut data_mut.checkpoint,
                     isolated: Some(path),
                 };
 
@@ -356,6 +365,52 @@ impl<'a> ComponentRegistry<'a> {
                     "Task attempted to allocate zero time"
                 );
             }
+        }
+    }
+
+    #[inline]
+    fn commit_checkpoint(&self, data: &mut MutableData) {
+        if let Some(checkpoint) = &mut data.checkpoint
+            && checkpoint.active
+        {
+            checkpoint.release_speculators(self.runtime);
+            checkpoint.active = false;
+        }
+    }
+
+    fn rollback_or_commit_checkpoint(
+        &self,
+        data: &mut MutableData,
+        path: &ComponentPath,
+        target_timestamp: Period,
+    ) {
+        let Some(checkpoint) = &mut data.checkpoint else {
+            return;
+        };
+
+        if !checkpoint.active {
+            return;
+        }
+
+        if target_timestamp <= checkpoint.speculative_until {
+            checkpoint.release_speculators(self.runtime);
+
+            if let Some(codec) = self.codec(path) {
+                (codec.restore_checkpoint)(data.component.as_mut(), &mut checkpoint.state);
+                data.component.state_restored();
+            }
+
+            if let Some(entry) = data.tasks.get_mut(checkpoint.task_name.as_ref()) {
+                entry.current_timestamp = checkpoint.timing.current_timestamp;
+                entry.required_next_allocation = checkpoint.timing.required_next_allocation;
+                entry.last_requeued_deadline = checkpoint.timing.last_requeued_deadline;
+                entry.hazard_until = Some(target_timestamp);
+            }
+
+            checkpoint.active = false;
+        } else {
+            checkpoint.release_speculators(self.runtime);
+            checkpoint.active = false;
         }
     }
 
@@ -437,6 +492,8 @@ impl<'a> ComponentRegistry<'a> {
                 return;
             }
 
+            self.rollback_or_commit_checkpoint(&mut data, &path, target_timestamp);
+
             let mut earliest_hazard = Period::MAX;
             let mut any_incomplete = false;
 
@@ -452,9 +509,13 @@ impl<'a> ComponentRegistry<'a> {
 
                     let mut context = Context {
                         runtime: self.runtime,
+                        task_name: name.clone(),
                         current_timestamp: &mut entry.current_timestamp,
                         target_timestamp,
                         required_next_allocation: &mut entry.required_next_allocation,
+                        last_requeued_deadline: entry.last_requeued_deadline,
+                        hazard_until: &mut entry.hazard_until,
+                        checkpoint: &mut data_mut.checkpoint,
                         isolated: None,
                     };
 
@@ -787,6 +848,11 @@ impl<'a> ComponentRegistry<'a> {
         let (record, section) = ComponentRecord::parse(record)?;
         let mut data = self.take_component_data(id);
 
+        if let Some(checkpoint) = &mut data.checkpoint {
+            checkpoint.release_speculators(self.runtime);
+            checkpoint.active = false;
+        }
+
         (codec.load_snapshot)(data.component.as_mut(), record.section_version, section)?;
 
         for (name, timing) in record.tasks {
@@ -795,6 +861,7 @@ impl<'a> ComponentRegistry<'a> {
             entry.current_timestamp = timing.current_timestamp;
             entry.required_next_allocation = timing.required_next_allocation;
             entry.last_requeued_deadline = timing.last_requeued_deadline;
+            entry.hazard_until = None;
         }
 
         Ok(())

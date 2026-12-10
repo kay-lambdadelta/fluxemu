@@ -89,8 +89,20 @@ impl SpriteUnits {
 
         for index in 0..8 {
             let became_zero = if self.x_counters[index] == 1 { 0xff } else { 0 };
+
             self.x_counters[index] = self.x_counters[index].saturating_sub(1);
             self.active_mask[index] |= became_zero;
+        }
+    }
+
+    /// Advance the sprite X counters by a full 256-pixel scanline with rendering disabled
+    #[inline]
+    pub fn drain_counters(&mut self) {
+        for index in 0..8 {
+            if self.x_counters[index] != 0 {
+                self.x_counters[index] = 0;
+                self.active_mask[index] = 0xff;
+            }
         }
     }
 
@@ -118,6 +130,12 @@ impl SpriteUnits {
     pub fn sprite_zero_opaque(&self) -> bool {
         self.sprite_zero
             && (self.active_mask[0] & (self.pattern_low[0] | self.pattern_high[0]) & 0x80) != 0
+    }
+
+    /// Returns whether any of the 8 loaded sprites have non-zero pattern bits remaining
+    #[inline]
+    pub fn has_opaque_pixels(&self) -> bool {
+        (u64::from_le_bytes(self.pattern_low) | u64::from_le_bytes(self.pattern_high)) != 0
     }
 
     #[inline]
@@ -151,7 +169,7 @@ pub enum SpriteEvaluationState {
     Finished,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct OamState {
     /// Sprite data buffer 4 byte sprites and 64 of them
     pub data: PrivateRam<256>,
