@@ -13,3 +13,7 @@ url = https://github.com/gzuidhof/coi-serviceworker
 [submodule "external/single-step-tests/sm83"]
 path = external/single-step-tests/sm83
 url = https://github.com/SingleStepTests/sm83
+
+[submodule "external/oat"]
+path = external/oat
+url = https://github.com/knadh/oat
