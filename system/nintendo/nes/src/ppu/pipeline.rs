@@ -861,7 +861,7 @@ impl State {
     }
 
     #[inline]
-    fn step_visible_tile<const EVAL_SPRITES: bool, const HAS_SPRITES: bool>(
+    fn step_visible_tile<const EVALUATE_SPRITES: bool, const HAS_SPRITES: bool>(
         &mut self,
         tile_origin: Point2<u16>,
         palette: &[[Srgba<u8>; 64]; 8],
@@ -870,7 +870,7 @@ impl State {
         address_space: &mut AddressSpace<'_>,
         span: &mut SpeculativeSpan<'_>,
     ) -> Result<(), SpeculationAborted> {
-        self.step_visible_tile_dot::<1, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<1, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
@@ -878,7 +878,7 @@ impl State {
             address_space,
             span,
         )?;
-        self.step_visible_tile_dot::<2, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<2, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
@@ -886,7 +886,7 @@ impl State {
             address_space,
             span,
         )?;
-        self.step_visible_tile_dot::<3, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<3, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
@@ -894,7 +894,7 @@ impl State {
             address_space,
             span,
         )?;
-        self.step_visible_tile_dot::<4, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<4, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
@@ -902,7 +902,7 @@ impl State {
             address_space,
             span,
         )?;
-        self.step_visible_tile_dot::<5, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<5, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
@@ -910,7 +910,7 @@ impl State {
             address_space,
             span,
         )?;
-        self.step_visible_tile_dot::<6, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<6, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
@@ -918,7 +918,7 @@ impl State {
             address_space,
             span,
         )?;
-        self.step_visible_tile_dot::<7, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<7, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
@@ -926,7 +926,7 @@ impl State {
             address_space,
             span,
         )?;
-        self.step_visible_tile_dot::<8, EVAL_SPRITES, HAS_SPRITES>(
+        self.step_visible_tile_dot::<8, EVALUATE_SPRITES, HAS_SPRITES>(
             tile_origin,
             palette,
             cache,
