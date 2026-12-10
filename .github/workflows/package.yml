@@ -66,8 +66,11 @@ jobs:
               cargo install wasm-bindgen-cli --locked --version "$(cargo pkgid wasm-bindgen | cut -d@ -f2)"
             build: |
               cargo build -p fluxemu-shell-weberite --target wasm32-unknown-emscripten --release
-              mkdir -p target/weberite-site
+              make -C external/oat css
+              mkdir -p target/weberite-site/licenses
+              cp external/oat/LICENSE target/weberite-site/licenses/oat
               cp shell/weberite/web/index.html shell/weberite/web/style.css \
+                external/oat/dist/oat.min.css \
                 external/coi-serviceworker/coi-serviceworker.js \
                 target/wasm32-unknown-emscripten/release/fluxemu-shell-weberite.js \
                 target/wasm32-unknown-emscripten/release/fluxemu_shell_weberite.wasm \

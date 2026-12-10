@@ -4,29 +4,38 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>FluxEMU</title>
+        <link rel="stylesheet" href="oat.min.css" />
         <link rel="stylesheet" href="style.css" />
     </head>
     <body>
-        <button id="open-rom">Open ROM</button>
-        <table id="debug-overlay" hidden>
-            <tr>
-                <th scope="row">Execution timeslice</th>
-                <td id="debug-overlay-execution-timeslice"></td>
-            </tr>
-            <tr>
-                <th scope="row">Target timeslice</th>
-                <td id="debug-overlay-target-timeslice"></td>
-            </tr>
-            <tr>
-                <th scope="row">Realtime throughput factor</th>
-                <td id="debug-overlay-hardware-speed"></td>
-            </tr>
-            <tr>
-                <th scope="row">Jitter ratio</th>
-                <td id="debug-overlay-jitter-ratio"></td>
-            </tr>
-        </table>
-        <canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
+        <header data-topnav>
+            <strong>FluxEMU</strong>
+            <div id="notification-marquee"></div>
+            <button id="open-rom" onclick="this.blur()">Open ROM</button>
+        </header>
+        <main>
+            <canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
+            <div id="debug-overlay" class="card" hidden>
+                <table>
+                    <tr>
+                        <th scope="row">Execution timeslice</th>
+                        <td id="debug-overlay-execution-timeslice"></td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Target timeslice</th>
+                        <td id="debug-overlay-target-timeslice"></td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Realtime throughput factor</th>
+                        <td id="debug-overlay-hardware-speed"></td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Jitter ratio</th>
+                        <td id="debug-overlay-jitter-ratio"></td>
+                    </tr>
+                </table>
+            </div>
+        </main>
         <script src="coi-serviceworker.js"></script>
         <script>
             var Module = {

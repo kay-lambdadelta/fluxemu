@@ -164,7 +164,13 @@ impl CanvasGraphicsRuntime for WebgpuGraphicsRuntime {
             })
             .block_on()?;
 
-        tracing::info!("Using graphics adapter {:?}", adapter.get_info());
+        let adapter_info = adapter.get_info();
+        tracing::info!(
+            "Using graphics adapter {} ({:?}, {})",
+            adapter_info.name,
+            adapter_info.device_type,
+            adapter_info.backend
+        );
 
         let dimensions = Vector2::new(canvas.width(), canvas.height());
         let device_state =

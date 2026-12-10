@@ -7,7 +7,10 @@ use std::{
 
 use fluxemu_database::ProgramDatabase;
 use fluxemu_environment::{Environment, graphics::GraphicsApi};
-use fluxemu_frontend::{FrontendCore, FrontendEvent};
+use fluxemu_frontend::{
+    FrontendCore, FrontendEvent,
+    notification::{NotificationReceiver, notification_channel},
+};
 use fluxemu_program::{DigestCache, ProgramManager};
 use fluxemu_runtime::graphics::GraphicsRequirements;
 use redb::Database;
@@ -18,6 +21,7 @@ use crate::{
     build_machine::get_factories,
     debug_overlay::DebugOverlay,
     display::{CanvasGraphicsRuntime, SoftwareGraphicsRuntime},
+    marquee::NotificationMarquee,
     platform::Platform,
     runtime::AudioRuntime,
 };
@@ -27,6 +31,7 @@ mod debug_overlay;
 mod display;
 mod frame_loop;
 mod input;
+mod marquee;
 mod platform;
 mod rom_picker;
 mod runtime;
@@ -42,6 +47,8 @@ struct Application<R: CanvasGraphicsRuntime> {
     core: FrontendCore<Platform<R>>,
     graphics_runtime: R,
     debug_overlay: Option<DebugOverlay>,
+    notifications: NotificationReceiver,
+    notification_marquee: Option<NotificationMarquee>,
     picked_roms: Receiver<PathBuf>,
 }
 
@@ -78,6 +85,16 @@ impl<R: CanvasGraphicsRuntime> Application<R> {
             }
         }
 
+        for notification in self.notifications.drain() {
+            if let Some(notification_marquee) = &mut self.notification_marquee {
+                let _ = notification_marquee.push(&notification);
+            }
+        }
+
+        if let Some(notification_marquee) = &mut self.notification_marquee {
+            notification_marquee.remove_finished();
+        }
+
         if let Some(debug_overlay) = &mut self.debug_overlay {
             debug_overlay.update(self.core.controller());
         }
@@ -94,6 +111,8 @@ impl<R: CanvasGraphicsRuntime> Application<R> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (notification_layer, notifications) = notification_channel();
+
     tracing_subscriber::registry()
         .with(LevelFilter::INFO)
         .with(
@@ -101,6 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .with_ansi(false)
                 .with_writer(std::io::stderr),
         )
+        .with(notification_layer)
         .init();
 
     tracing::info!("FluxEMU v{}", env!("CARGO_PKG_VERSION"));
@@ -118,6 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         GraphicsApi::Software => run(
             environment,
             SoftwareGraphicsRuntime::new(canvas, GraphicsRequirements::default())?,
+            notifications,
         ),
         #[cfg(feature = "webgpu")]
         GraphicsApi::Webgpu => {
@@ -125,7 +146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 canvas.clone(),
                 GraphicsRequirements::default(),
             ) {
-                Ok(graphics_runtime) => run(environment, graphics_runtime),
+                Ok(graphics_runtime) => run(environment, graphics_runtime, notifications),
                 Err(err) => {
                     tracing::error!(
                         "Could not initialize WebGPU, falling back to software: {}",
@@ -136,6 +157,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     run(
                         environment,
                         SoftwareGraphicsRuntime::new(canvas, GraphicsRequirements::default())?,
+                        notifications,
                     )
                 }
             }
@@ -149,6 +171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             run(
                 environment,
                 SoftwareGraphicsRuntime::new(canvas, GraphicsRequirements::default())?,
+                notifications,
             )
         }
     }
@@ -157,6 +180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn run<R: CanvasGraphicsRuntime>(
     environment: Environment,
     graphics_runtime: R,
+    notifications: NotificationReceiver,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Runtime::new()?;
     let program_database = ProgramDatabase::new(Database::create(&environment.database_location)?)?;
@@ -187,12 +211,18 @@ fn run<R: CanvasGraphicsRuntime>(
         .inspect_err(|err| tracing::warn!("No debug overlay: {:?}", err))
         .ok();
 
+    let notification_marquee = NotificationMarquee::new()
+        .inspect_err(|err| tracing::warn!("No notification marquee: {:?}", err))
+        .ok();
+
     let application = Rc::new(RefCell::new(Application {
         runtime,
         local_set,
         core,
         graphics_runtime,
         debug_overlay,
+        notifications,
+        notification_marquee,
         picked_roms,
     }));
 

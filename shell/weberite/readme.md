@@ -17,9 +17,9 @@ The Rust toolchain must be installed via rustup (see the [top level readme](../.
 
 The instructions for listed distros should also work for their downstream distros (e.g. the Debian instructions work for Ubuntu).
 
-| Distro | Development Package Name                       |
-| ------ | ---------------------------------------------- |
-| Debian | `rustup curl build-essential python3 xz-utils` |
+| Distro | Development Package Name                               |
+| ------ | ------------------------------------------------------ |
+| Debian | `rustup curl build-essential python3 xz-utils esbuild` |
 
 ### Emscripten
 
@@ -74,8 +74,11 @@ This produces `fluxemu-shell-weberite.js` and `fluxemu_shell_weberite.wasm` in `
 Copy both next to [`web/index.html`](web/index.html) to get a servable site:
 
 ```sh
-mkdir -p target/weberite-site
+make -C external/oat css
+mkdir -p target/weberite-site/licenses
+cp external/oat/LICENSE target/weberite-site/licenses/oat
 cp shell/weberite/web/index.html shell/weberite/web/style.css \
+  external/oat/dist/oat.min.css \
   external/coi-serviceworker/coi-serviceworker.js \
   target/wasm32-unknown-emscripten/release/fluxemu-shell-weberite.js \
   target/wasm32-unknown-emscripten/release/fluxemu_shell_weberite.wasm \
