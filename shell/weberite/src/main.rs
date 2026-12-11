@@ -8,7 +8,7 @@ use std::{
 use fluxemu_database::ProgramDatabase;
 use fluxemu_environment::{Environment, graphics::GraphicsApi};
 use fluxemu_frontend::{
-    FrontendCore, FrontendEvent,
+    FrontendCore, FrontendEvent, SessionId,
     notification::{NotificationReceiver, notification_channel},
 };
 use fluxemu_program::{DigestCache, ProgramManager};
@@ -45,6 +45,7 @@ struct Application<R: CanvasGraphicsRuntime> {
     runtime: Runtime,
     local_set: LocalSet,
     core: FrontendCore<Platform<R>>,
+    session: SessionId,
     graphics_runtime: R,
     debug_overlay: Option<DebugOverlay>,
     notifications: NotificationReceiver,
@@ -61,17 +62,18 @@ impl<R: CanvasGraphicsRuntime> Application<R> {
 
         let picked_roms: Vec<_> = self.picked_roms.try_iter().collect();
         if !picked_roms.is_empty() {
-            self.core.load_roms(picked_roms);
+            self.core.load_roms(self.session, picked_roms);
         }
 
         self.core.poll(&mut self.graphics_runtime);
 
-        if self.core.has_pending_machine() {
+        if self.core.has_pending_machine(self.session) {
             let graphics_runtime = &mut self.graphics_runtime;
 
-            self.core.start_pending_machine(|sealed_machine_builder| {
-                graphics_runtime.reconfigure(sealed_machine_builder.graphics_requirements());
-            });
+            self.core
+                .start_pending_machine(self.session, |sealed_machine_builder| {
+                    graphics_runtime.reconfigure(sealed_machine_builder.graphics_requirements());
+                });
         }
 
         for event in self.core.drain_events() {
@@ -96,15 +98,18 @@ impl<R: CanvasGraphicsRuntime> Application<R> {
         }
 
         if let Some(debug_overlay) = &mut self.debug_overlay {
-            debug_overlay.update(self.core.controller());
+            debug_overlay.update(self.core.controller(self.session));
         }
 
         let shader = self.core.shader().cloned();
         let graphics_runtime = &mut self.graphics_runtime;
 
-        if let Some(Err(err)) = self.core.read_framebuffer(|framebuffer, display_geometry| {
-            graphics_runtime.present(framebuffer, display_geometry, shader.as_ref())
-        }) {
+        if let Some(Err(err)) =
+            self.core
+                .read_framebuffer(self.session, |framebuffer, display_geometry| {
+                    graphics_runtime.present(framebuffer, display_geometry, shader.as_ref())
+                })
+        {
             tracing::error!("Could not present frame: {}", err);
         }
     }
@@ -191,7 +196,7 @@ fn run<R: CanvasGraphicsRuntime>(
 
     let local_set = LocalSet::new();
 
-    let core = {
+    let mut core = {
         let _local_set_guard = local_set.enter();
 
         FrontendCore::<Platform<R>>::new(
@@ -201,9 +206,9 @@ fn run<R: CanvasGraphicsRuntime>(
             program_manager,
             program_database,
             AudioRuntime,
-            None,
         )
     };
+    let session = core.create_session(None);
 
     let (picked_roms_sender, picked_roms) = channel();
 
@@ -219,6 +224,7 @@ fn run<R: CanvasGraphicsRuntime>(
         runtime,
         local_set,
         core,
+        session,
         graphics_runtime,
         debug_overlay,
         notifications,

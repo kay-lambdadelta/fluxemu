@@ -20,7 +20,7 @@ use egui::{
     Sense, Vec2, ViewportCommand, vec2,
 };
 use fluxemu_frontend::{
-    FrontendCore, FrontendEvent, Platform, SlotKind, notification::NotificationReceiver,
+    FrontendCore, FrontendEvent, Platform, SessionId, SlotKind, notification::NotificationReceiver,
 };
 use fluxemu_runtime::machine::{Machine, builder::SealedMachineBuilder};
 use palette::{
@@ -44,6 +44,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 pub struct Frontend<P: Platform> {
     core: FrontendCore<P>,
+    session: SessionId,
     notifications: NotificationReceiver,
     egui_context: egui::Context,
     file_browser_state: FileBrowserState,
@@ -65,6 +66,7 @@ pub struct Frontend<P: Platform> {
 impl<P: Platform> Frontend<P> {
     pub fn new(
         core: FrontendCore<P>,
+        session: SessionId,
         notifications: NotificationReceiver,
         font_definitions: FontDefinitions,
     ) -> Self {
@@ -74,6 +76,7 @@ impl<P: Platform> Frontend<P> {
 
         Self {
             core,
+            session,
             notifications,
             egui_context: setup_egui_context(font_definitions.clone()),
             file_browser_state,
@@ -100,23 +103,24 @@ impl<P: Platform> Frontend<P> {
     }
 
     pub fn machine(&self) -> Option<&Arc<Machine>> {
-        self.core.machine()
+        self.core.machine(self.session)
     }
 
     pub fn maybe_reset_graphics_to_meet_machine_requirements(
         &mut self,
         callback: impl FnOnce(&egui::Context, &SealedMachineBuilder<P>),
     ) {
-        if !self.core.has_pending_machine() {
+        if !self.core.has_pending_machine(self.session) {
             return;
         }
 
         self.egui_context = setup_egui_context(self.font_definitions.clone());
         let egui_context = self.egui_context.clone();
 
-        self.core.start_pending_machine(|sealed_machine_builder| {
-            callback(&egui_context, sealed_machine_builder)
-        });
+        self.core
+            .start_pending_machine(self.session, |sealed_machine_builder| {
+                callback(&egui_context, sealed_machine_builder)
+            });
 
         self.simulation_controller_ui_state = simulation_controller::State::default();
         self.set_machine_focus(true);
@@ -148,7 +152,7 @@ impl<P: Platform> Frontend<P> {
 
             self.notification_marquee.show(ui);
 
-            self.menu_panel.machine_running = self.core.machine().is_some();
+            self.menu_panel.machine_running = self.core.machine(self.session).is_some();
             ui.add(&mut self.menu_panel);
 
             // Remove the margin on the machine tab
@@ -168,6 +172,7 @@ impl<P: Platform> Frontend<P> {
                             ui.add(Library {
                                 state: &mut self.library_state,
                                 core: &mut self.core,
+                                session: self.session,
                             });
                         }
                         TabId::Snapshots => {
@@ -178,6 +183,7 @@ impl<P: Platform> Frontend<P> {
                             ui.add(FileBrowser {
                                 state: &mut self.file_browser_state,
                                 core: &mut self.core,
+                                session: self.session,
                             });
                         }
                         TabId::Settings => {
@@ -205,18 +211,18 @@ impl<P: Platform> Frontend<P> {
         for event in self.core.drain_events() {
             match event {
                 FrontendEvent::MenuToggleRequested => {
-                    if self.core.machine().is_none()
+                    if self.core.machine(self.session).is_none()
                         || self.menu_panel.current_tab != TabId::Machine
                     {
                         continue;
                     }
 
                     if self.menu_panel.is_expanded {
-                        self.core.resume_machine();
+                        self.core.resume_machine(self.session);
                         self.set_machine_focus(true);
                         self.menu_panel.is_expanded = false;
                     } else {
-                        self.core.pause_machine();
+                        self.core.pause_machine(self.session);
                         self.set_machine_focus(false);
                         self.menu_panel.is_expanded = true;
                     }
@@ -238,24 +244,27 @@ impl<P: Platform> Frontend<P> {
     {
         let mut resume_requested = false;
 
-        if let Some(controller) = self.core.controller() {
+        if let Some(controller) = self.core.controller(self.session) {
             let shader = self.core.shader().cloned();
 
-            let Some(callback) = self.core.read_framebuffer(|framebuffer, display_geometry| {
-                let size = display_geometry.display_size(framebuffer);
+            let Some(callback) =
+                self.core
+                    .read_framebuffer(self.session, |framebuffer, display_geometry| {
+                        let size = display_geometry.display_size(framebuffer);
 
-                let (rect, response) =
-                    allocate_fill_aspect(ui, size, self.machine_view_area, Sense::click());
+                        let (rect, response) =
+                            allocate_fill_aspect(ui, size, self.machine_view_area, Sense::click());
 
-                resume_requested = response.clicked() && controller.get_paused();
+                        resume_requested = response.clicked() && controller.get_paused();
 
-                graphics_runtime.produce_callback_for_framebuffer(
-                    rect,
-                    framebuffer,
-                    display_geometry.resolve_display_rectangle(framebuffer),
-                    shader.as_ref(),
-                )
-            }) else {
+                        graphics_runtime.produce_callback_for_framebuffer(
+                            rect,
+                            framebuffer,
+                            display_geometry.resolve_display_rectangle(framebuffer),
+                            shader.as_ref(),
+                        )
+                    })
+            else {
                 self.egui_context.request_repaint();
 
                 return;
@@ -286,7 +295,7 @@ impl<P: Platform> Frontend<P> {
 
         if resume_requested {
             self.menu_panel.is_expanded = false;
-            self.core.resume_machine();
+            self.core.resume_machine(self.session);
             self.set_machine_focus(true);
         }
     }

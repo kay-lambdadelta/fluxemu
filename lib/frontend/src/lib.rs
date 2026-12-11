@@ -13,7 +13,7 @@ pub mod simulation_controller;
 mod snapshot;
 mod spawn;
 
-pub use core::{FrontendCore, FrontendEvent, InputRouting};
+pub use core::{FrontendCore, FrontendEvent, InputRouting, SessionId};
 
 pub use library::{Identification, LibraryEntry};
 pub use metadata::{SlotInfo, SlotKind, SlotMetadata};

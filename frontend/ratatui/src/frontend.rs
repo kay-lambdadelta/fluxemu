@@ -5,7 +5,7 @@ use std::{
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use fluxemu_frontend::{
-    FrontendCore, FrontendEvent, InputRouting, Platform,
+    FrontendCore, FrontendEvent, InputRouting, Platform, SessionId,
     graphics::PassthroughGraphicsRuntime,
     notification::{Notification, NotificationReceiver},
 };
@@ -71,6 +71,7 @@ pub struct Frontend<
     P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRuntime>,
 > {
     core: FrontendCore<P>,
+    session: SessionId,
     notifications: NotificationReceiver,
     picker: Picker,
     file_explorer: FileExplorer,
@@ -95,6 +96,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
 {
     pub fn new(
         mut core: FrontendCore<P>,
+        session: SessionId,
         notifications: NotificationReceiver,
         picker: Picker,
         reports_key_releases: bool,
@@ -116,6 +118,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
 
         Ok(Self {
             core,
+            session,
             notifications,
             picker,
             file_explorer,
@@ -157,8 +160,10 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
     pub fn tick(&mut self) {
         self.core.poll(&mut PassthroughGraphicsRuntime);
 
-        if self.core.has_pending_machine() && self.core.start_pending_machine(|_| ()) {
-            if let Some(machine) = self.core.machine() {
+        if self.core.has_pending_machine(self.session)
+            && self.core.start_pending_machine(self.session, |_| ())
+        {
+            if let Some(machine) = self.core.machine(self.session) {
                 machine.set_framebuffer_listener(self.external_input.clone());
             }
 
@@ -169,6 +174,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
 
         for key in self.synthetic_releases.drain_expired() {
             self.core.insert_input(
+                self.session,
                 KEYBOARD,
                 InputId::Keyboard(key),
                 InputState::RELEASED,
@@ -209,9 +215,9 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
         input_id: InputId,
         state: InputState,
     ) {
-        let routing = self
-            .core
-            .insert_input(id, input_id, state, self.machine_has_focus);
+        let routing =
+            self.core
+                .insert_input(self.session, id, input_id, state, self.machine_has_focus);
         self.handle_core_events();
 
         let InputId::Gamepad(gamepad_input_id) = input_id else {
@@ -253,7 +259,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
                 self.redraw_requested = true;
             }
             Event::FocusLost if self.machine_has_focus => {
-                self.core.pause_machine();
+                self.core.pause_machine(self.session);
                 self.machine_has_focus = false;
                 self.redraw_requested = true;
             }
@@ -288,6 +294,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
             };
 
             self.core.insert_input(
+                self.session,
                 KEYBOARD,
                 InputId::Keyboard(keyboard_input_id),
                 state,
@@ -334,7 +341,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
                     let path = current.path.clone();
 
                     tracing::info!("Loading {}", path.display());
-                    self.core.load_roms(vec![path]);
+                    self.core.load_roms(self.session, vec![path]);
                 } else if let Err(err) = self.file_explorer.handle(event) {
                     tracing::error!("{}: {}", t!("files.cannot_navigate"), err);
                 }
@@ -372,18 +379,18 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
     }
 
     fn resume_machine(&mut self) {
-        if self.core.machine().is_none() {
+        if self.core.machine(self.session).is_none() {
             return;
         }
 
         self.switch_tab(Tab::Machine);
-        self.core.resume_machine();
+        self.core.resume_machine(self.session);
         self.machine_has_focus = true;
         self.redraw_requested = true;
     }
 
     fn pause_machine(&mut self) {
-        self.core.pause_machine();
+        self.core.pause_machine(self.session);
         self.machine_has_focus = false;
         self.redraw_requested = true;
     }
@@ -442,11 +449,11 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
     fn draw_machine(&mut self, frame: &mut Frame, area: Rect) {
         let refresh = std::mem::take(&mut self.machine_frame_pending);
 
-        match self.core.machine() {
+        match self.core.machine(self.session) {
             Some(_) => {
                 self.machine_view
                     .draw(frame, area, &self.picker, refresh, || {
-                        self.core.capture_framebuffer()
+                        self.core.capture_framebuffer(self.session)
                     });
             }
             None => {
@@ -485,7 +492,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
     fn draw_debug(&self, frame: &mut Frame, area: Rect) {
         let block = Block::bordered().title(Tab::Debug.title());
 
-        let Some(controller) = self.core.controller() else {
+        let Some(controller) = self.core.controller(self.session) else {
             frame.render_widget(
                 Paragraph::new(t!("machine.none").to_string()).block(block),
                 area,
@@ -524,7 +531,7 @@ impl<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRu
     fn draw_status(&self, frame: &mut Frame, area: Rect) {
         let hint = if self.machine_has_focus {
             t!("hint.machine_focused")
-        } else if self.core.machine().is_some() {
+        } else if self.core.machine(self.session).is_some() {
             t!("hint.machine_paused")
         } else {
             t!("hint.no_machine")

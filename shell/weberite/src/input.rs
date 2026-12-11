@@ -39,7 +39,11 @@ pub fn register_keyboard<R: CanvasGraphicsRuntime>(
                     return;
                 };
 
-                application.borrow_mut().core.insert_input(
+                let mut application = application.borrow_mut();
+                let session = application.session;
+
+                application.core.insert_input(
+                    session,
                     KEYBOARD,
                     InputId::Keyboard(code),
                     state,

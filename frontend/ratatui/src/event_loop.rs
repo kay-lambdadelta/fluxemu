@@ -16,7 +16,7 @@ use crossterm::{
     terminal::supports_keyboard_enhancement,
 };
 use fluxemu_frontend::{
-    FrontendCore, Platform, graphics::PassthroughGraphicsRuntime,
+    FrontendCore, Platform, SessionId, graphics::PassthroughGraphicsRuntime,
     notification::NotificationReceiver,
 };
 use fluxemu_graphics::api::software::Software;
@@ -34,6 +34,7 @@ const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(250);
 
 pub fn run<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGraphicsRuntime>>(
     core: FrontendCore<P>,
+    session: SessionId,
     notifications: NotificationReceiver,
     external_input: ExternalInputReceiver,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -74,6 +75,7 @@ pub fn run<P: Platform<GraphicsApi = Software, GraphicsRuntime = PassthroughGrap
 
         let mut frontend = Frontend::new(
             core,
+            session,
             notifications,
             picker,
             reports_key_releases,

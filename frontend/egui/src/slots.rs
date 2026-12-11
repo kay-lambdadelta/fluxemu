@@ -101,7 +101,7 @@ impl<P: Platform> Frontend<P> {
             .is_none_or(|last_refresh| last_refresh.elapsed() >= REFRESH_INTERVAL);
 
         if is_stale {
-            let slots = self.core.list_slots(kind);
+            let slots = self.core.list_slots(self.session, kind);
             let list = self.slot_list(kind);
 
             list.slots = slots;
@@ -110,7 +110,7 @@ impl<P: Platform> Frontend<P> {
     }
 
     fn close_stale_detail(&mut self, kind: SlotKind) {
-        let machine = self.core.machine().map(Arc::as_ptr);
+        let machine = self.core.machine(self.session).map(Arc::as_ptr);
         let list = self.slot_list(kind);
 
         if list
@@ -129,20 +129,28 @@ impl<P: Platform> Frontend<P> {
             return thumbnail.clone();
         }
 
-        let thumbnail = self.core.slot_screenshot(info.slot).map(|screenshot| {
-            let pixels: Vec<_> = screenshot
-                .iter_pixels()
-                .map(|pixel| {
-                    Color32::from_rgba_unmultiplied(pixel.red, pixel.green, pixel.blue, pixel.alpha)
-                })
-                .collect();
+        let thumbnail = self
+            .core
+            .slot_screenshot(self.session, info.slot)
+            .map(|screenshot| {
+                let pixels: Vec<_> = screenshot
+                    .iter_pixels()
+                    .map(|pixel| {
+                        Color32::from_rgba_unmultiplied(
+                            pixel.red,
+                            pixel.green,
+                            pixel.blue,
+                            pixel.alpha,
+                        )
+                    })
+                    .collect();
 
-            ui.ctx().load_texture(
-                format!("snapshot-{}", info.slot),
-                ColorImage::new([screenshot.width(), screenshot.height()], pixels),
-                TextureOptions::NEAREST,
-            )
-        });
+                ui.ctx().load_texture(
+                    format!("snapshot-{}", info.slot),
+                    ColorImage::new([screenshot.width(), screenshot.height()], pixels),
+                    TextureOptions::NEAREST,
+                )
+            });
 
         self.snapshot_slots
             .thumbnails
@@ -337,7 +345,7 @@ impl<P: Platform> Frontend<P> {
 
     fn show_slot_toolbar(&mut self, ui: &mut Ui, kind: SlotKind, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
-            let has_free_slot = self.core.next_free_slot(kind).is_some();
+            let has_free_slot = self.core.next_free_slot(self.session, kind).is_some();
 
             let new_label = match kind {
                 SlotKind::Save => t!("slots.new_save"),
@@ -355,7 +363,7 @@ impl<P: Platform> Frontend<P> {
                 let undo_load = Button::new(t!("slots.undo_load"));
 
                 if ui
-                    .add_enabled(self.core.can_undo_load_snapshot(), undo_load)
+                    .add_enabled(self.core.can_undo_load_snapshot(self.session), undo_load)
                     .clicked()
                 {
                     actions.push(Action::UndoLoad);
@@ -364,7 +372,7 @@ impl<P: Platform> Frontend<P> {
                 let undo_store = Button::new(t!("slots.undo_store"));
 
                 if ui
-                    .add_enabled(self.core.can_undo_store_snapshot(), undo_store)
+                    .add_enabled(self.core.can_undo_store_snapshot(self.session), undo_store)
                     .clicked()
                 {
                     actions.push(Action::UndoStore);
@@ -383,26 +391,29 @@ impl<P: Platform> Frontend<P> {
     ) {
         match action {
             Action::New => {
-                if let Some(slot) = self.core.next_free_slot(kind) {
+                if let Some(slot) = self.core.next_free_slot(self.session, kind) {
                     match kind {
-                        SlotKind::Save => self.core.use_save_slot(slot),
+                        SlotKind::Save => self.core.use_save_slot(self.session, slot),
                         SlotKind::Snapshot => {
                             self.core.set_active_snapshot_slot(slot);
-                            self.core.store_snapshot(slot, graphics_runtime);
+                            self.core
+                                .store_snapshot(self.session, slot, graphics_runtime);
                         }
                     }
                 }
             }
-            Action::Store(slot) => self.core.store_snapshot(slot, graphics_runtime),
-            Action::Load(slot) => self.core.load_snapshot(slot),
+            Action::Store(slot) => self
+                .core
+                .store_snapshot(self.session, slot, graphics_runtime),
+            Action::Load(slot) => self.core.load_snapshot(self.session, slot),
             Action::Activate(slot) => self.core.set_active_snapshot_slot(slot),
-            Action::UseSave(slot) => self.core.use_save_slot(slot),
+            Action::UseSave(slot) => self.core.use_save_slot(self.session, slot),
             Action::Delete(slot) => {
-                self.core.delete_slot(kind, slot);
+                self.core.delete_slot(self.session, kind, slot);
                 self.slot_list(kind).pending_delete = None;
             }
             Action::OpenDetail(slot) => {
-                let machine = self.core.machine().map(Arc::downgrade);
+                let machine = self.core.machine(self.session).map(Arc::downgrade);
                 let list = self.slot_list(kind);
 
                 if let (Some(machine), Some(info)) =
@@ -422,6 +433,7 @@ impl<P: Platform> Frontend<P> {
             Action::SaveDetail => {
                 if let Some(detail) = self.slot_list(kind).detail.take() {
                     self.core.set_slot_metadata(
+                        self.session,
                         kind,
                         detail.slot,
                         &SlotMetadata {
@@ -432,8 +444,8 @@ impl<P: Platform> Frontend<P> {
                 }
             }
             Action::CloseDetail => self.slot_list(kind).detail = None,
-            Action::UndoLoad => self.core.undo_load_snapshot(),
-            Action::UndoStore => self.core.undo_store_snapshot(),
+            Action::UndoLoad => self.core.undo_load_snapshot(self.session),
+            Action::UndoStore => self.core.undo_store_snapshot(self.session),
         }
 
         self.slot_list(kind).last_refresh = None;
@@ -452,7 +464,7 @@ impl<P: Platform> Frontend<P> {
         let mut actions = Vec::new();
 
         let active_slot = match kind {
-            SlotKind::Save => self.core.active_save_slot(),
+            SlotKind::Save => self.core.active_save_slot(self.session),
             SlotKind::Snapshot => self.core.active_snapshot_slot(),
         };
 

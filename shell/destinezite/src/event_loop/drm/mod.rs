@@ -86,16 +86,16 @@ pub fn run<R: ProducableGraphicsRuntime<DrmContext> + EguiCapableGraphicsRuntime
     );
 
     // Set up the input collector/translator and the frontend
-    let core = FrontendCore::new(
+    let mut core = FrontendCore::new(
         runtime,
         environment,
         machine_factories,
         program_manager,
         program_database,
         audio_runtime,
-        initial_program,
     );
-    let mut frontend = Frontend::new(core, notifications, load_fonts());
+    let session = core.create_session(initial_program);
+    let mut frontend = Frontend::new(core, session, notifications, load_fonts());
     let gamepad_context = GamepadContext::new(&mut frontend);
 
     let egui_input_collector = Mutex::new(EguiInputCollector::new(scale_factor));

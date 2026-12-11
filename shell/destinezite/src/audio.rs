@@ -1,6 +1,6 @@
 use std::{
     fmt::Debug,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex},
 };
 
 use bytemuck::Pod;
@@ -15,7 +15,7 @@ use nalgebra::SVector;
 pub struct CpalAudioRuntime {
     _stream: Stream,
     config: SupportedStreamConfig,
-    mixer: Arc<OnceLock<Arc<AudioMixer>>>,
+    mixer: Arc<Mutex<Option<Arc<AudioMixer>>>>,
 }
 
 impl Debug for CpalAudioRuntime {
@@ -54,7 +54,7 @@ impl CpalAudioRuntime {
         let config = config_range.with_sample_rate(default_output_config.sample_rate());
         tracing::debug!("Selected audio device with config: {:#?}", config);
 
-        let mixer: Arc<OnceLock<_>> = Arc::default();
+        let mixer: Arc<Mutex<_>> = Arc::default();
 
         let stream = create_stream::<f32, 2>(&device, config, mixer.clone());
 
@@ -74,7 +74,7 @@ impl AudioRuntime for CpalAudioRuntime {
     }
 
     fn set_audio_mixer(&mut self, audio_mixer: Arc<AudioMixer>) {
-        self.mixer.set(audio_mixer).unwrap();
+        *self.mixer.lock().unwrap() = Some(audio_mixer);
     }
 }
 
@@ -84,13 +84,13 @@ fn create_stream<
 >(
     device: &Device,
     config: cpal::SupportedStreamConfig,
-    mixer: Arc<OnceLock<Arc<AudioMixer>>>,
+    mixer: Arc<Mutex<Option<Arc<AudioMixer>>>>,
 ) -> Stream {
     device
         .build_output_stream::<S, _, _>(
             config.config(),
             move |buffer, _info| {
-                if let Some(mixer) = mixer.get() {
+                if let Some(mixer) = &*mixer.lock().unwrap() {
                     let buffer: &mut [SVector<S, CHANNELS>] = bytemuck::cast_slice_mut(buffer);
 
                     mixer.write_buffer(buffer);

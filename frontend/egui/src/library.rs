@@ -15,7 +15,7 @@ use egui::{
     TextWrapMode, TextureHandle, Ui, Widget, pos2, text::LayoutJob, vec2,
 };
 use egui_virtual_list::VirtualList;
-use fluxemu_frontend::{FrontendCore, Identification, LibraryEntry, Platform};
+use fluxemu_frontend::{FrontendCore, Identification, LibraryEntry, Platform, SessionId};
 use fluxemu_locale::Iso639Alpha3;
 use fluxemu_program::{
     ListingProblem, Manifest, MatchStrength, ProgramFlag, ProgramId, Region, RomSource,
@@ -71,6 +71,7 @@ struct ProgramListFilter {
 pub struct Library<'a, P: Platform> {
     pub state: &'a mut LibraryState,
     pub core: &'a mut FrontendCore<P>,
+    pub session: SessionId,
 }
 
 impl<P: Platform> Widget for Library<'_, P> {
@@ -349,7 +350,7 @@ impl<P: Platform> Widget for Library<'_, P> {
         }
 
         if let Some(manifest) = launch {
-            self.core.launch_program(manifest);
+            self.core.launch_program(self.session, manifest);
         }
 
         header.response

@@ -20,15 +20,15 @@ pub fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_external_input_sender, external_input_receiver) = external_input_channel();
 
-    let core = FrontendCore::<Platform<PassthroughGraphicsRuntime>>::new(
+    let mut core = FrontendCore::<Platform<PassthroughGraphicsRuntime>>::new(
         runtime,
         environment,
         get_factories(),
         program_manager,
         program_database,
         AudioRuntime,
-        None,
     );
+    let session = core.create_session(None);
 
-    fluxemu_frontend_ratatui::run(core, notifications, external_input_receiver)
+    fluxemu_frontend_ratatui::run(core, session, notifications, external_input_receiver)
 }

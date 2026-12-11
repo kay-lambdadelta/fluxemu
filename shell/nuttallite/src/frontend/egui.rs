@@ -45,16 +45,16 @@ pub fn run(
         .into_iter()
         .collect(),
     };
-    let core = FrontendCore::<Platform<GraphicsRuntime>>::new(
+    let mut core = FrontendCore::<Platform<GraphicsRuntime>>::new(
         runtime,
         environment,
         get_factories(),
         program_manager,
         program_database,
         AudioRuntime,
-        None,
     );
-    let mut frontend = Frontend::new(core, notifications, font_definitions);
+    let session = core.create_session(None);
+    let mut frontend = Frontend::new(core, session, notifications, font_definitions);
     let mut graphics_runtime = open_graphics_runtime()?;
     let mut touchscreen = Touchscreen::open();
 

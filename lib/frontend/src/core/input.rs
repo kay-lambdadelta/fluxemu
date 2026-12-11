@@ -5,14 +5,11 @@ use fluxemu_input::{
     DirectionPart, InputId, InputShape, InputState,
     host::{HostInputDeviceInstanceId, HostInputDeviceKind, hotkey::Hotkey},
 };
-use fluxemu_runtime::{
-    ResourcePath,
-    input::{ErasedGuestInputDevice, ResolvedGuestInput},
-};
-use indexmap::{IndexMap, IndexSet};
+use fluxemu_runtime::input::{ErasedGuestInputDevice, ResolvedGuestInput};
+use indexmap::IndexMap;
 use nalgebra::Vector2;
 
-use super::{FrontendCore, FrontendEvent, MachineContext};
+use super::{FrontendCore, FrontendEvent, MachineContext, Session, SessionId};
 use crate::Platform;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,12 +25,12 @@ pub(super) struct HostInputDeviceState {
     pub name: Cow<'static, str>,
     pub kind: HostInputDeviceKind,
     pub gui_relevant_input_state: IndexMap<InputId, InputState>,
-    pub controlling_input_devices: IndexSet<ResourcePath>,
 }
 
 impl<P: Platform> FrontendCore<P> {
     pub fn insert_input(
         &mut self,
+        session: SessionId,
         origin: HostInputDeviceInstanceId,
         input_id: InputId,
         state: InputState,
@@ -52,6 +49,7 @@ impl<P: Platform> FrontendCore<P> {
         let mut deferred_hotkey = None;
 
         let routing = self.route_input(
+            session,
             origin,
             input_id,
             state,
@@ -60,13 +58,16 @@ impl<P: Platform> FrontendCore<P> {
         );
 
         match deferred_hotkey {
-            Some(Hotkey::LoadSnapshot) => self.load_snapshot(self.active_snapshot_slot()),
+            Some(Hotkey::LoadSnapshot) => self.load_snapshot(session, self.active_snapshot_slot()),
             Some(Hotkey::StoreSnapshot) => {
-                self.pending_snapshot_stores
-                    .push(self.active_snapshot_slot());
+                let slot = self.active_snapshot_slot();
+
+                if let Some(session) = self.sessions.get_mut(&session) {
+                    session.pending_snapshot_stores.push(slot);
+                }
             }
-            Some(Hotkey::UndoLoadSnapshot) => self.undo_load_snapshot(),
-            Some(Hotkey::UndoStoreSnapshot) => self.undo_store_snapshot(),
+            Some(Hotkey::UndoLoadSnapshot) => self.undo_load_snapshot(session),
+            Some(Hotkey::UndoStoreSnapshot) => self.undo_store_snapshot(session),
             _ => {}
         }
 
@@ -75,6 +76,7 @@ impl<P: Platform> FrontendCore<P> {
 
     fn route_input(
         &mut self,
+        session: SessionId,
         origin: HostInputDeviceInstanceId,
         input_id: InputId,
         state: InputState,
@@ -177,11 +179,16 @@ impl<P: Platform> FrontendCore<P> {
         // Ignore if that key participated in a hotkey(s)
         if !was_relevant_for_hotkeys {
             if machine_has_focus {
-                if let Some(MachineContext {
-                    machine,
-                    controller,
+                if let Some(Session {
+                    machine_context:
+                        Some(MachineContext {
+                            machine,
+                            controller,
+                            ..
+                        }),
+                    controlling_input_devices,
                     ..
-                }) = &self.machine_context
+                }) = self.sessions.get(&session)
                     && !controller.get_paused()
                     && let Some(program_specification) = machine.program_specification()
                 {
@@ -194,7 +201,7 @@ impl<P: Platform> FrontendCore<P> {
                         .or_default();
 
                     for guest_input_device_path in
-                        &host_input_device_state.controlling_input_devices
+                        controlling_input_devices.get(&origin).into_iter().flatten()
                     {
                         let guest_input_device = runtime_guard
                             .input_devices()
@@ -274,14 +281,20 @@ impl<P: Platform> FrontendCore<P> {
 
         tracing::info!("Gamepad with name {} attached ({})", name, id);
 
-        let mut controlling_input_devices = IndexSet::default();
-
         // HACK: Make sure this gamepad picks up a input device
-        if let Some(machine) = self.machine() {
+        for session in self.sessions.values_mut() {
+            let Some(MachineContext { machine, .. }) = &session.machine_context else {
+                continue;
+            };
+
             let runtime_guard = machine.enter_runtime();
 
             if let Some(input_device_path) = runtime_guard.input_devices().keys().min() {
-                controlling_input_devices.insert(input_device_path.clone());
+                session
+                    .controlling_input_devices
+                    .entry(id)
+                    .or_default()
+                    .insert(input_device_path.clone());
             }
         }
 
@@ -292,7 +305,6 @@ impl<P: Platform> FrontendCore<P> {
                 kind,
                 rely_on_frontend_input_handling,
                 gui_relevant_input_state: IndexMap::default(),
-                controlling_input_devices,
             },
         );
     }
@@ -302,53 +314,60 @@ impl<P: Platform> FrontendCore<P> {
             return;
         };
 
-        let Some(MachineContext { machine, .. }) = &self.machine_context else {
-            return;
-        };
-
-        let Some(program_specific_mappings) =
-            machine.program_specification().and_then(|specification| {
-                self.environment
-                    .gamepads
-                    .get(&id.device)?
-                    .program_specific_mappings
-                    .get(&specification.id)
-            })
-        else {
-            return;
-        };
-
-        let runtime_guard = machine.enter_runtime();
-
-        for guest_input_device_path in &host_input_device_state.controlling_input_devices {
-            let Some(mappings) = program_specific_mappings.get(guest_input_device_path) else {
-                continue;
-            };
-
-            let Some(guest_input_device) =
-                runtime_guard.input_devices().get(guest_input_device_path)
+        for session in self.sessions.values_mut() {
+            let Some(controlling_input_devices) = session.controlling_input_devices.remove(&id)
             else {
                 continue;
             };
 
-            let released_inputs: Vec<_> = mappings
-                .iter()
-                .filter(|(host_input, _)| {
-                    host_input_device_state
-                        .gui_relevant_input_state
-                        .get(&host_input.split().0)
-                        .is_some_and(|value| *value != value.shape().neutral())
-                })
-                .filter_map(|(_, guest_input)| guest_input_device.resolve(guest_input))
-                .map(|resolved| (resolved.whole, resolved.shape.neutral()))
-                .collect();
+            let Some(MachineContext { machine, .. }) = &session.machine_context else {
+                continue;
+            };
 
-            runtime_guard.insert_inputs(
-                guest_input_device_path,
-                released_inputs
+            let Some(program_specific_mappings) =
+                machine.program_specification().and_then(|specification| {
+                    self.environment
+                        .gamepads
+                        .get(&id.device)?
+                        .program_specific_mappings
+                        .get(&specification.id)
+                })
+            else {
+                continue;
+            };
+
+            let runtime_guard = machine.enter_runtime();
+
+            for guest_input_device_path in &controlling_input_devices {
+                let Some(mappings) = program_specific_mappings.get(guest_input_device_path) else {
+                    continue;
+                };
+
+                let Some(guest_input_device) =
+                    runtime_guard.input_devices().get(guest_input_device_path)
+                else {
+                    continue;
+                };
+
+                let released_inputs: Vec<_> = mappings
                     .iter()
-                    .map(|(whole, value)| (&**whole, *value)),
-            );
+                    .filter(|(host_input, _)| {
+                        host_input_device_state
+                            .gui_relevant_input_state
+                            .get(&host_input.split().0)
+                            .is_some_and(|value| *value != value.shape().neutral())
+                    })
+                    .filter_map(|(_, guest_input)| guest_input_device.resolve(guest_input))
+                    .map(|resolved| (resolved.whole, resolved.shape.neutral()))
+                    .collect();
+
+                runtime_guard.insert_inputs(
+                    guest_input_device_path,
+                    released_inputs
+                        .iter()
+                        .map(|(whole, value)| (&**whole, *value)),
+                );
+            }
         }
     }
 

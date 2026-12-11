@@ -164,7 +164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let audio_runtime =
             CpalAudioRuntime::new().map_err(|_| "Could not initialize audio runtime")?;
 
-        let core = FrontendCore::<DesktopPlatform<PassthroughGraphicsRuntime, false>>::new(
+        let mut core = FrontendCore::<DesktopPlatform<PassthroughGraphicsRuntime, false>>::new(
             runtime.handle().clone(),
             environment,
             // TODO: Support webgpu for the ratatui backend
@@ -172,10 +172,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             program_manager,
             program_database,
             audio_runtime,
-            initial_program,
         );
+        let session = core.create_session(initial_program);
 
-        fluxemu_frontend_ratatui::run(core, notifications, external_input_receiver)?;
+        fluxemu_frontend_ratatui::run(core, session, notifications, external_input_receiver)?;
 
         return Ok(());
     }

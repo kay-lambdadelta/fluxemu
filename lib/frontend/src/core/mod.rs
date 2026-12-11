@@ -18,7 +18,7 @@ use fluxemu_program::{
     ListingProblem, Manifest, ProgramId, ProgramManager, RomId, RomStoreSpecification,
 };
 use fluxemu_runtime::{
-    graphics::{DisplayGeometry, Gpu, JobQueue, Resources},
+    graphics::{DisplayGeometry, JobQueue, Resources},
     machine::{Machine, builder::SealedMachineBuilder},
 };
 use indexmap::IndexMap;
@@ -30,14 +30,14 @@ use tokio::{
     task::JoinHandle,
 };
 
-use self::input::HostInputDeviceState;
-pub use self::input::InputRouting;
+use self::{input::HostInputDeviceState, session::Session};
+pub use self::{input::InputRouting, session::SessionId};
 #[cfg(feature = "shader-support")]
 use crate::shader::{ShaderManager, ShaderScan};
 use crate::{
     Platform,
     audio::{AudioRuntime, mixer::AudioMixer},
-    graphics::GraphicsRuntime,
+    graphics::GraphicsRuntime as _,
     library::{LibraryEntry, LibraryKey, LibraryUpdate, scan_library},
     machine::FactoryManager,
     metadata::{
@@ -54,6 +54,7 @@ use crate::{
 };
 
 mod input;
+mod session;
 
 struct LibraryScan {
     task: JoinHandle<()>,
@@ -76,23 +77,18 @@ struct MachineContext<G: GraphicsApi> {
 
 pub struct FrontendCore<P: Platform> {
     runtime: Handle,
-    machine_context: Option<MachineContext<P::GraphicsApi>>,
-    pending_machine: Option<SealedMachineBuilder<P>>,
-    machine_initialization: Option<JoinHandle<Option<SealedMachineBuilder<P>>>>,
+    sessions: BTreeMap<SessionId, Session<P>>,
+    next_session: SessionId,
     machine_factory_manager: Arc<FactoryManager<P>>,
     program_manager: Arc<ProgramManager>,
     program_database: Arc<ProgramDatabase>,
     host_input_devices: HashMap<HostInputDeviceInstanceId, HostInputDeviceState>,
-    #[allow(unused)]
     audio_runtime: P::AudioRuntime,
-    audio_mixer: Arc<AudioMixer>,
     events: Vec<FrontendEvent>,
-    pending_snapshot_stores: Vec<u8>,
     library: BTreeMap<LibraryKey, LibraryEntry>,
     library_keys: BTreeMap<ProgramId, LibraryKey>,
     listing_problems: BTreeMap<String, ListingProblem>,
     library_scan: Option<LibraryScan>,
-    refresh_library_after_initialization: bool,
     #[cfg(feature = "shader-support")]
     shader_manager: Arc<ShaderManager>,
     shader: Option<Arc<ShaderSource>>,
@@ -109,13 +105,8 @@ impl<P: Platform> FrontendCore<P> {
         machine_factories: FactoryManager<P>,
         program_manager: Arc<ProgramManager>,
         program_database: Arc<ProgramDatabase>,
-        mut audio_runtime: P::AudioRuntime,
-        initial_program: Option<Vec<RomId>>,
+        audio_runtime: P::AudioRuntime,
     ) -> Self {
-        let sample_rate = audio_runtime.sample_rate();
-        let audio_mixer = Arc::new(AudioMixer::new(sample_rate, environment.audio.volume));
-        audio_runtime.set_audio_mixer(audio_mixer.clone());
-
         #[cfg(feature = "shader-support")]
         let shader_manager = Arc::new(ShaderManager::new(environment.shader_directory.clone()));
 
@@ -128,22 +119,18 @@ impl<P: Platform> FrontendCore<P> {
 
         let mut core = Self {
             runtime,
-            machine_context: None,
-            pending_machine: None,
-            machine_initialization: None,
+            sessions: BTreeMap::default(),
+            next_session: SessionId::default(),
             machine_factory_manager: Arc::new(machine_factories),
             program_manager,
             program_database,
             host_input_devices: HashMap::default(),
             audio_runtime,
-            audio_mixer,
             events: Vec::default(),
-            pending_snapshot_stores: Vec::default(),
             library: BTreeMap::default(),
             library_keys: BTreeMap::default(),
             listing_problems: BTreeMap::default(),
             library_scan: None,
-            refresh_library_after_initialization: false,
             #[cfg(feature = "shader-support")]
             shader_manager,
             shader,
@@ -154,14 +141,36 @@ impl<P: Platform> FrontendCore<P> {
         };
 
         core.start_shader_scan();
-
-        if let Some(roms) = initial_program {
-            core.start_machine_initialization(async move { Some(roms) });
-        }
-
         core.refresh_library();
 
         core
+    }
+
+    pub fn create_session(&mut self, initial_program: Option<Vec<RomId>>) -> SessionId {
+        let id = self.next_session;
+        self.next_session = id.next();
+
+        let audio_mixer = Arc::new(AudioMixer::new(
+            self.audio_runtime.sample_rate(),
+            self.environment.audio.volume,
+        ));
+        self.audio_runtime.set_audio_mixer(audio_mixer.clone());
+
+        self.sessions.insert(id, Session::new(audio_mixer));
+
+        if let Some(roms) = initial_program {
+            self.start_machine_initialization(id, async move { Some(roms) });
+        }
+
+        id
+    }
+
+    pub fn remove_session(&mut self, session: SessionId) {
+        self.sessions.remove(&session);
+    }
+
+    fn machine_context(&self, session: SessionId) -> Option<&MachineContext<P::GraphicsApi>> {
+        self.sessions.get(&session)?.machine_context.as_ref()
     }
 
     pub fn runtime(&self) -> &Handle {
@@ -184,15 +193,13 @@ impl<P: Platform> FrontendCore<P> {
         &self.program_database
     }
 
-    pub fn machine(&self) -> Option<&Arc<Machine>> {
-        self.machine_context
-            .as_ref()
+    pub fn machine(&self, session: SessionId) -> Option<&Arc<Machine>> {
+        self.machine_context(session)
             .map(|context| &context.machine)
     }
 
-    pub fn controller(&self) -> Option<&Controller> {
-        self.machine_context
-            .as_ref()
+    pub fn controller(&self, session: SessionId) -> Option<&Controller> {
+        self.machine_context(session)
             .map(|context| &context.controller)
     }
 
@@ -278,11 +285,15 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn launch_program(&mut self, manifest: Manifest) {
+    pub fn launch_program(&mut self, session: SessionId, manifest: Manifest) {
+        let Some(session) = self.sessions.get_mut(&session) else {
+            return;
+        };
+
         let program_manager = self.program_manager.clone();
         let machine_factories = self.machine_factory_manager.clone();
 
-        self.machine_initialization = Some(spawn(
+        session.machine_initialization = Some(spawn(
             &self.runtime,
             construct_machine(program_manager, machine_factories, manifest),
         ));
@@ -343,7 +354,10 @@ impl<P: Platform> FrontendCore<P> {
 
     pub fn set_volume(&mut self, volume: f32) {
         self.environment.audio.volume = volume;
-        self.audio_mixer.set_volume(volume);
+
+        for session in self.sessions.values() {
+            session.audio_mixer.set_volume(volume);
+        }
     }
 
     pub fn drain_events(&mut self) -> impl Iterator<Item = FrontendEvent> + use<P> {
@@ -352,11 +366,14 @@ impl<P: Platform> FrontendCore<P> {
 
     /// Begin the process of turning these files into a running machine
     #[cfg(feature = "filesystem")]
-    pub fn load_roms(&mut self, paths: Vec<PathBuf>) {
+    pub fn load_roms(&mut self, session: SessionId, paths: Vec<PathBuf>) {
         let program_manager = self.program_manager.clone();
-        self.refresh_library_after_initialization = true;
 
-        self.start_machine_initialization(async move {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.refresh_library_after_initialization = true;
+        }
+
+        self.start_machine_initialization(session, async move {
             let mut roms = Vec::with_capacity(paths.len());
 
             for path in paths {
@@ -376,43 +393,63 @@ impl<P: Platform> FrontendCore<P> {
 
     /// Advance any in progress machine initialization
     pub fn poll(&mut self, graphics_runtime: &mut P::GraphicsRuntime) {
-        self.run_graphics_jobs(graphics_runtime);
-
-        for slot in std::mem::take(&mut self.pending_snapshot_stores) {
-            self.store_snapshot(slot, graphics_runtime);
+        for session in self.sessions.values_mut() {
+            session.run_graphics_jobs(graphics_runtime);
         }
 
+        self.store_pending_snapshots(graphics_runtime);
         self.receive_library_entries();
         self.receive_shader_scan();
 
-        let Some(job) = self.machine_initialization.take_if(|job| job.is_finished()) else {
-            return;
-        };
+        let mut should_refresh_library = false;
 
-        if let Some(sealed) = self.runtime.block_on(job).unwrap() {
-            self.pending_machine = Some(sealed);
+        for session in self.sessions.values_mut() {
+            should_refresh_library |= session.receive_machine(&self.runtime);
         }
 
-        if std::mem::take(&mut self.refresh_library_after_initialization) {
+        if should_refresh_library {
             self.refresh_library();
         }
     }
 
-    pub fn has_pending_machine(&self) -> bool {
-        self.pending_machine.is_some()
+    fn store_pending_snapshots(&mut self, graphics_runtime: &P::GraphicsRuntime) {
+        let pending: Vec<_> = self
+            .sessions
+            .iter_mut()
+            .flat_map(|(id, session)| {
+                let slots = std::mem::take(&mut session.pending_snapshot_stores);
+
+                slots.into_iter().map(|slot| (*id, slot))
+            })
+            .collect();
+
+        for (session, slot) in pending {
+            self.store_snapshot(session, slot, graphics_runtime);
+        }
+    }
+
+    pub fn has_pending_machine(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|session| session.pending_machine.is_some())
     }
 
     /// Replace the current machine with the pending one, returning if the machine started
     pub fn start_pending_machine(
         &mut self,
+        session: SessionId,
         initialize_graphics: impl FnOnce(&SealedMachineBuilder<P>),
     ) -> bool {
-        let Some(sealed_machine_builder) = self.pending_machine.take() else {
+        let Some(session) = self.sessions.get_mut(&session) else {
+            return false;
+        };
+
+        let Some(sealed_machine_builder) = session.pending_machine.take() else {
             return false;
         };
 
         // NOTE: This will block the ui
-        self.bring_down_current_machine();
+        session.bring_down_machine();
 
         initialize_graphics(&sealed_machine_builder);
 
@@ -422,9 +459,11 @@ impl<P: Platform> FrontendCore<P> {
 
         // HACK: Assign the first input device to all gamepads
         if let Some(guest_input_device_path) = runtime_guard.input_devices().keys().min() {
-            for host_input_device_state in self.host_input_devices.values_mut() {
-                host_input_device_state
+            for host_input_device in self.host_input_devices.keys() {
+                session
                     .controlling_input_devices
+                    .entry(*host_input_device)
+                    .or_default()
                     .insert(guest_input_device_path.clone());
             }
         }
@@ -445,12 +484,12 @@ impl<P: Platform> FrontendCore<P> {
             ))
         });
 
-        let controller = Controller::new(machine.clone(), self.audio_mixer.clone());
+        let controller = Controller::new(machine.clone(), session.audio_mixer.clone());
 
         // Make sure the simulation is currently running
         controller.set_paused(false);
 
-        self.machine_context = Some(MachineContext {
+        session.machine_context = Some(MachineContext {
             controller,
             machine,
             _save_flusher: save_flusher,
@@ -461,36 +500,12 @@ impl<P: Platform> FrontendCore<P> {
         true
     }
 
-    fn run_graphics_jobs(&mut self, graphics_runtime: &mut P::GraphicsRuntime) {
-        let Some(context) = &mut self.machine_context else {
-            return;
-        };
-
-        let runtime = context.machine.enter_runtime();
-
-        if let Some(path) = runtime.list_framebuffers().next() {
-            runtime.read_framebuffer::<P::GraphicsApi, _>(
-                path,
-                runtime.safe_advance_timestamp(),
-                |_, _| {},
-            );
-        }
-
-        drop(runtime);
-
-        graphics_runtime.with_context(|graphics_context| {
-            context.graphics_jobs.run(&mut Gpu {
-                context: graphics_context,
-                resources: &mut context.graphics_resources,
-            });
-        });
-    }
-
     pub fn read_framebuffer<T>(
         &self,
+        session: SessionId,
         callback: impl FnOnce(&<P::GraphicsApi as GraphicsApi>::Framebuffer, &DisplayGeometry) -> T,
     ) -> Option<T> {
-        let context = self.machine_context.as_ref()?;
+        let context = self.machine_context(session)?;
 
         let runtime = context.machine.enter_runtime();
         let path = runtime.list_framebuffers().next()?;
@@ -502,19 +517,19 @@ impl<P: Platform> FrontendCore<P> {
         Some(callback(framebuffer, &display_geometry))
     }
 
-    pub fn pause_machine(&mut self) {
-        if let Some(controller) = self.controller() {
+    pub fn pause_machine(&mut self, session: SessionId) {
+        if let Some(controller) = self.controller(session) {
             controller.set_paused(true);
         }
     }
 
     /// Unpause the machine, releasing all of its inputs so nothing is held from before the pause
-    pub fn resume_machine(&mut self) {
+    pub fn resume_machine(&mut self, session: SessionId) {
         let Some(MachineContext {
             machine,
             controller,
             ..
-        }) = &self.machine_context
+        }) = self.machine_context(session)
         else {
             return;
         };
@@ -524,8 +539,8 @@ impl<P: Platform> FrontendCore<P> {
         controller.set_paused(false);
     }
 
-    fn slot_directory(&self, kind: SlotKind) -> Option<PathBuf> {
-        let specification = self.machine()?.program_specification()?;
+    fn slot_directory(&self, session: SessionId, kind: SlotKind) -> Option<PathBuf> {
+        let specification = self.machine(session)?.program_specification()?;
 
         let root = match kind {
             SlotKind::Save => &self.environment.save_directory,
@@ -535,14 +550,20 @@ impl<P: Platform> FrontendCore<P> {
         Some(program_directory(root, &specification.id))
     }
 
-    pub fn slot_metadata(&self, kind: SlotKind, slot: u8) -> SlotMetadata {
-        self.slot_directory(kind)
+    pub fn slot_metadata(&self, session: SessionId, kind: SlotKind, slot: u8) -> SlotMetadata {
+        self.slot_directory(session, kind)
             .map(|directory| read_metadata(&directory, slot))
             .unwrap_or_default()
     }
 
-    pub fn set_slot_metadata(&self, kind: SlotKind, slot: u8, metadata: &SlotMetadata) {
-        let Some(directory) = self.slot_directory(kind) else {
+    pub fn set_slot_metadata(
+        &self,
+        session: SessionId,
+        kind: SlotKind,
+        slot: u8,
+        metadata: &SlotMetadata,
+    ) {
+        let Some(directory) = self.slot_directory(session, kind) else {
             return;
         };
 
@@ -551,8 +572,8 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn delete_slot(&self, kind: SlotKind, slot: u8) {
-        let Some(directory) = self.slot_directory(kind) else {
+    pub fn delete_slot(&self, session: SessionId, kind: SlotKind, slot: u8) {
+        let Some(directory) = self.slot_directory(session, kind) else {
             return;
         };
 
@@ -567,18 +588,18 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn list_slots(&self, kind: SlotKind) -> Vec<SlotInfo> {
-        self.slot_directory(kind)
+    pub fn list_slots(&self, session: SessionId, kind: SlotKind) -> Vec<SlotInfo> {
+        self.slot_directory(session, kind)
             .map(|directory| list_slots(&directory, kind))
             .unwrap_or_default()
     }
 
-    pub fn next_free_slot(&self, kind: SlotKind) -> Option<u8> {
-        next_free_slot(&self.slot_directory(kind)?, kind)
+    pub fn next_free_slot(&self, session: SessionId, kind: SlotKind) -> Option<u8> {
+        next_free_slot(&self.slot_directory(session, kind)?, kind)
     }
 
-    pub fn slot_screenshot(&self, slot: u8) -> Option<OwnedTexture<Srgba<u8>>> {
-        snapshot::read_screenshot(&self.slot_directory(SlotKind::Snapshot)?, slot)
+    pub fn slot_screenshot(&self, session: SessionId, slot: u8) -> Option<OwnedTexture<Srgba<u8>>> {
+        snapshot::read_screenshot(&self.slot_directory(session, SlotKind::Snapshot)?, slot)
     }
 
     pub fn active_snapshot_slot(&self) -> u8 {
@@ -589,10 +610,15 @@ impl<P: Platform> FrontendCore<P> {
         self.environment.active_snapshot_slot = Wrapping(slot);
     }
 
-    pub fn store_snapshot(&self, slot: u8, graphics_runtime: &P::GraphicsRuntime) {
+    pub fn store_snapshot(
+        &self,
+        session: SessionId,
+        slot: u8,
+        graphics_runtime: &P::GraphicsRuntime,
+    ) {
         let (Some(context), Some(directory)) = (
-            &self.machine_context,
-            self.slot_directory(SlotKind::Snapshot),
+            self.machine_context(session),
+            self.slot_directory(session, SlotKind::Snapshot),
         ) else {
             return;
         };
@@ -625,17 +651,21 @@ impl<P: Platform> FrontendCore<P> {
         });
     }
 
-    fn load_snapshot_file(&self, source: impl FnOnce(&Path) -> PathBuf) -> bool {
+    fn load_snapshot_file(
+        &self,
+        session: SessionId,
+        source: impl FnOnce(&Path) -> PathBuf,
+    ) -> bool {
         let (Some(context), Some(directory)) = (
-            &self.machine_context,
-            self.slot_directory(SlotKind::Snapshot),
+            self.machine_context(session),
+            self.slot_directory(session, SlotKind::Snapshot),
         ) else {
             return false;
         };
 
         snapshot::load_snapshot(
             &context.machine,
-            &self.audio_mixer,
+            &self.sessions[&session].audio_mixer,
             &source(&directory),
             &directory,
             self.environment.check_archive_hashes,
@@ -644,30 +674,32 @@ impl<P: Platform> FrontendCore<P> {
         .is_some()
     }
 
-    pub fn load_snapshot(&self, slot: u8) {
-        if self.load_snapshot_file(|directory| snapshot::snapshot_path(directory, slot)) {
+    pub fn load_snapshot(&self, session: SessionId, slot: u8) {
+        if self.load_snapshot_file(session, |directory| {
+            snapshot::snapshot_path(directory, slot)
+        }) {
             tracing::info!("Loaded snapshot from slot {}", slot);
         }
     }
 
-    pub fn can_undo_load_snapshot(&self) -> bool {
-        self.slot_directory(SlotKind::Snapshot)
+    pub fn can_undo_load_snapshot(&self, session: SessionId) -> bool {
+        self.slot_directory(session, SlotKind::Snapshot)
             .is_some_and(|directory| snapshot::undo_load_path(&directory).exists())
     }
 
-    pub fn undo_load_snapshot(&self) {
-        if self.load_snapshot_file(snapshot::undo_load_path) {
+    pub fn undo_load_snapshot(&self, session: SessionId) {
+        if self.load_snapshot_file(session, snapshot::undo_load_path) {
             tracing::info!("Undid snapshot load");
         }
     }
 
-    pub fn can_undo_store_snapshot(&self) -> bool {
-        self.slot_directory(SlotKind::Snapshot)
+    pub fn can_undo_store_snapshot(&self, session: SessionId) -> bool {
+        self.slot_directory(session, SlotKind::Snapshot)
             .is_some_and(|directory| snapshot::can_undo_store(&directory))
     }
 
-    pub fn undo_store_snapshot(&self) {
-        let Some(directory) = self.slot_directory(SlotKind::Snapshot) else {
+    pub fn undo_store_snapshot(&self, session: SessionId) {
+        let Some(directory) = self.slot_directory(session, SlotKind::Snapshot) else {
             return;
         };
 
@@ -678,18 +710,18 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn active_save_slot(&self) -> u8 {
-        self.slot_directory(SlotKind::Save)
+    pub fn active_save_slot(&self, session: SessionId) -> u8 {
+        self.slot_directory(session, SlotKind::Save)
             .map_or(0, |directory| active_save_slot(&directory))
     }
 
-    pub fn use_save_slot(&mut self, slot: u8) {
-        let Some(directory) = self.slot_directory(SlotKind::Save) else {
+    pub fn use_save_slot(&mut self, session: SessionId, slot: u8) {
+        let Some(directory) = self.slot_directory(session, SlotKind::Save) else {
             return;
         };
 
         let Some(specification) = self
-            .machine()
+            .machine(session)
             .and_then(|machine| machine.program_specification())
         else {
             return;
@@ -707,7 +739,7 @@ impl<P: Platform> FrontendCore<P> {
             return;
         }
 
-        self.start_machine_initialization(async move { Some(roms) });
+        self.start_machine_initialization(session, async move { Some(roms) });
     }
 
     pub fn save_environment(&self) {
@@ -718,13 +750,18 @@ impl<P: Platform> FrontendCore<P> {
 
     fn start_machine_initialization(
         &mut self,
+        session: SessionId,
         roms: impl Future<Output = Option<Vec<RomId>>> + MaybeSend + 'static,
     ) {
+        let Some(session) = self.sessions.get_mut(&session) else {
+            return;
+        };
+
         let program_manager = self.program_manager.clone();
         let program_database = self.program_database.clone();
         let machine_factories = self.machine_factory_manager.clone();
 
-        self.machine_initialization = Some(spawn(&self.runtime, async move {
+        session.machine_initialization = Some(spawn(&self.runtime, async move {
             initialize_machine(
                 program_manager,
                 program_database,
@@ -734,20 +771,14 @@ impl<P: Platform> FrontendCore<P> {
             .await
         }));
     }
-
-    fn bring_down_current_machine(&mut self) {
-        self.machine_context = None;
-
-        // Let go of any registered input devices
-        for host_input_device_state in self.host_input_devices.values_mut() {
-            host_input_device_state.controlling_input_devices.clear();
-        }
-    }
 }
 
 impl<P: Platform<GraphicsApi = Software>> FrontendCore<P> {
-    pub fn capture_framebuffer(&self) -> Option<(OwnedTexture<Srgba<u8>>, Vector2<f32>)> {
-        self.read_framebuffer(|framebuffer, display_geometry| {
+    pub fn capture_framebuffer(
+        &self,
+        session: SessionId,
+    ) -> Option<(OwnedTexture<Srgba<u8>>, Vector2<f32>)> {
+        self.read_framebuffer(session, |framebuffer, display_geometry| {
             let display_rectangle = display_geometry.resolve_display_rectangle(framebuffer);
             let view = framebuffer
                 .view::<Dynamic>(display_rectangle.x_range(), display_rectangle.y_range());

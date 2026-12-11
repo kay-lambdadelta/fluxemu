@@ -9,7 +9,7 @@ use egui::{
     Align, Button, ComboBox, Context, Frame, Layout, Response, ScrollArea, Sense, Spinner,
     TextEdit, TextWrapMode, Widget,
 };
-use fluxemu_frontend::{FrontendCore, Platform};
+use fluxemu_frontend::{FrontendCore, Platform, SessionId};
 use indexmap::IndexMap;
 use palette::{
     WithAlpha,
@@ -83,6 +83,7 @@ impl FileBrowserState {
 pub struct FileBrowser<'a, P: Platform> {
     pub state: &'a mut FileBrowserState,
     pub core: &'a mut FrontendCore<P>,
+    pub session: SessionId,
 }
 
 impl<P: Platform> Widget for FileBrowser<'_, P> {
@@ -116,6 +117,7 @@ impl<P: Platform> Widget for FileBrowser<'_, P> {
                             && !file_handles.is_empty()
                         {
                             self.core.load_roms(
+                                self.session,
                                 file_handles
                                     .iter()
                                     .map(|handle| handle.path().to_path_buf())
@@ -310,7 +312,7 @@ impl<P: Platform> Widget for FileBrowser<'_, P> {
                             if *is_directory {
                                 *directory_to_navigate_to = Some(path.clone());
                             } else {
-                                self.core.load_roms(vec![path]);
+                                self.core.load_roms(self.session, vec![path]);
                             }
                         }
                     }

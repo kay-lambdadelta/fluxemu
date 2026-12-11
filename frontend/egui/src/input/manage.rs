@@ -20,9 +20,9 @@ impl<P: Platform> Frontend<P> {
 
         let machine_has_focus = self.machine_has_focus();
 
-        if let InputRouting::Ui = self
-            .core
-            .insert_input(origin, input_id, state, machine_has_focus)
+        if let InputRouting::Ui =
+            self.core
+                .insert_input(self.session, origin, input_id, state, machine_has_focus)
         {
             self.egui_input_translator
                 .insert_input(&self.egui_context, input_id, state);

@@ -51,16 +51,16 @@ pub fn run<R: ProducableGraphicsRuntime<Window> + EguiCapableGraphicsRuntime>(
     let event_loop = EventLoop::with_user_event().build()?;
     let audio_runtime = CpalAudioRuntime::new().unwrap();
 
-    let core = FrontendCore::new(
+    let mut core = FrontendCore::new(
         runtime,
         environment,
         machine_factories,
         program_manager,
         program_database,
         audio_runtime,
-        initial_program,
     );
-    let mut frontend = Frontend::new(core, notifications, load_fonts());
+    let session = core.create_session(initial_program);
+    let mut frontend = Frontend::new(core, session, notifications, load_fonts());
 
     frontend.register_gamepad(
         HostInputDeviceInstanceId::PLATFORM_RESERVED,
