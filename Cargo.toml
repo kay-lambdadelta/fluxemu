@@ -58,7 +58,7 @@ jiff = "1.1"
 keyboard-types = { version = "0.8", default-features = false, features = ["serde"] }
 libc = "0.2"
 libseat = "0.2"
-lucide-icons = "1.88"
+lucide-icons = "1.90"
 md-5 = "0.11"
 memmap2 = "0.9"
 multiversion = "0.9"
@@ -107,7 +107,7 @@ sealed = "0.7"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_with = "3.24"
-sevenz-rust2 = "0.27"
+sevenz-rust2 = "0.28"
 sha1 = "0.11"
 sha2 = "0.11"
 skera = "0.10"
@@ -128,7 +128,7 @@ uuid = {
     "serde",
   ]
 }
-walkdir = "3.0"
+walkdir = "3.1"
 wasm-bindgen = "0.2"
 web-sys = "0.3"
 wgpu = "30.0"
