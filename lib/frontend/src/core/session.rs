@@ -23,7 +23,7 @@ pub(super) struct Session<P: Platform> {
     pub pending_machine: Option<SealedMachineBuilder<P>>,
     pub machine_initialization: Option<JoinHandle<Option<SealedMachineBuilder<P>>>>,
     pub refresh_library_after_initialization: bool,
-    pub pending_snapshot_stores: Vec<u8>,
+    pub pending_snapshot_stores: Vec<u16>,
     pub audio_mixer: Arc<AudioMixer>,
     pub controlling_input_devices: HashMap<HostInputDeviceInstanceId, IndexSet<ResourcePath>>,
 }

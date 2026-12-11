@@ -35,7 +35,7 @@ pub struct Environment {
     #[config(env = "FLUXEMU_SHADER_DIRECTORY")]
     pub shader_directory: PathBuf,
     pub rom_stores: IndexMap<String, RomStoreSpecification>,
-    pub active_snapshot_slot: Wrapping<u8>,
+    pub active_snapshot_slot: Wrapping<u16>,
     pub check_archive_hashes: bool,
     pub save_flush_interval: Duration,
     pub snapshot_screenshots: bool,

@@ -1,5 +1,6 @@
 use std::{
     cmp::Reverse,
+    collections::BTreeSet,
     io::{Error, ErrorKind},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -27,7 +28,7 @@ pub struct SlotMetadata {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotInfo {
-    pub slot: u8,
+    pub slot: u16,
     pub metadata: SlotMetadata,
     pub modified: SystemTime,
 }
@@ -51,11 +52,11 @@ impl SlotMetadata {
     }
 }
 
-fn metadata_path(directory: &Path, slot: u8) -> PathBuf {
+fn metadata_path(directory: &Path, slot: u16) -> PathBuf {
     directory.join(format!("{slot}.toml"))
 }
 
-pub(crate) fn read_metadata(directory: &Path, slot: u8) -> SlotMetadata {
+pub(crate) fn read_metadata(directory: &Path, slot: u16) -> SlotMetadata {
     let path = metadata_path(directory, slot);
 
     let contents = match std::fs::read_to_string(&path) {
@@ -84,7 +85,7 @@ pub(crate) fn read_metadata(directory: &Path, slot: u8) -> SlotMetadata {
 
 pub(crate) fn write_metadata(
     directory: &Path,
-    slot: u8,
+    slot: u16,
     metadata: &SlotMetadata,
 ) -> std::io::Result<()> {
     let contents =
@@ -122,16 +123,20 @@ pub(crate) fn list_slots(directory: &Path, kind: SlotKind) -> Vec<SlotInfo> {
     slots
 }
 
-pub(crate) fn next_free_slot(directory: &Path, kind: SlotKind) -> Option<u8> {
-    let used: Vec<_> = list_slots(directory, kind)
+pub(crate) fn next_free_slot(
+    directory: &Path,
+    kind: SlotKind,
+    claimed: &BTreeSet<u16>,
+) -> Option<u16> {
+    let used: BTreeSet<_> = list_slots(directory, kind)
         .into_iter()
         .map(|info| info.slot)
         .collect();
 
-    (0..=u8::MAX).find(|slot| !used.contains(slot))
+    (0..=u16::MAX).find(|slot| !used.contains(slot) && !claimed.contains(slot))
 }
 
-pub(crate) fn delete_slot(directory: &Path, slot: u8) -> std::io::Result<()> {
+pub(crate) fn delete_slot(directory: &Path, slot: u16) -> std::io::Result<()> {
     for extension in SLOT_FILE_EXTENSIONS {
         match std::fs::remove_file(directory.join(format!("{slot}.{extension}"))) {
             Ok(()) => {}

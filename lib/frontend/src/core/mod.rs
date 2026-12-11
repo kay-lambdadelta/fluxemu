@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     num::Wrapping,
     path::{Path, PathBuf},
     sync::Arc,
@@ -70,6 +70,7 @@ pub enum FrontendEvent {
 struct MachineContext<G: GraphicsApi> {
     machine: Arc<Machine>,
     controller: Controller,
+    save_slot: Option<u16>,
     _save_flusher: Option<SaveFlusher>,
     graphics_jobs: Arc<JobQueue<G>>,
     graphics_resources: Resources,
@@ -440,16 +441,16 @@ impl<P: Platform> FrontendCore<P> {
         session: SessionId,
         initialize_graphics: impl FnOnce(&SealedMachineBuilder<P>),
     ) -> bool {
-        let Some(session) = self.sessions.get_mut(&session) else {
+        let Some(current_session) = self.sessions.get_mut(&session) else {
             return false;
         };
 
-        let Some(sealed_machine_builder) = session.pending_machine.take() else {
+        let Some(sealed_machine_builder) = current_session.pending_machine.take() else {
             return false;
         };
 
         // NOTE: This will block the ui
-        session.bring_down_machine();
+        current_session.bring_down_machine();
 
         initialize_graphics(&sealed_machine_builder);
 
@@ -460,7 +461,7 @@ impl<P: Platform> FrontendCore<P> {
         // HACK: Assign the first input device to all gamepads
         if let Some(guest_input_device_path) = runtime_guard.input_devices().keys().min() {
             for host_input_device in self.host_input_devices.keys() {
-                session
+                current_session
                     .controlling_input_devices
                     .entry(*host_input_device)
                     .or_default()
@@ -471,8 +472,19 @@ impl<P: Platform> FrontendCore<P> {
         // Exit runtime
         drop(runtime_guard);
 
-        let save_flusher = machine.program_specification().and_then(|specification| {
-            let path = save_path(&self.environment.save_directory, &specification.id);
+        let save_location = machine.program_specification().and_then(|specification| {
+            let directory = program_directory(&self.environment.save_directory, &specification.id);
+            let slot = self.available_save_slot(session, &specification.id, &directory);
+
+            if slot.is_none() {
+                tracing::error!("Every save slot is in use, progress will not be saved");
+            }
+
+            Some((directory, slot?))
+        });
+
+        let save_flusher = save_location.as_ref().and_then(|(directory, slot)| {
+            let path = save_path(directory, *slot);
 
             let baseline = open_save(&machine, &path, self.environment.check_archive_hashes)?;
 
@@ -484,6 +496,7 @@ impl<P: Platform> FrontendCore<P> {
             ))
         });
 
+        let session = self.sessions.get_mut(&session).unwrap();
         let controller = Controller::new(machine.clone(), session.audio_mixer.clone());
 
         // Make sure the simulation is currently running
@@ -492,6 +505,7 @@ impl<P: Platform> FrontendCore<P> {
         session.machine_context = Some(MachineContext {
             controller,
             machine,
+            save_slot: save_location.map(|(_, slot)| slot),
             _save_flusher: save_flusher,
             graphics_jobs,
             graphics_resources: Resources::default(),
@@ -550,7 +564,48 @@ impl<P: Platform> FrontendCore<P> {
         Some(program_directory(root, &specification.id))
     }
 
-    pub fn slot_metadata(&self, session: SessionId, kind: SlotKind, slot: u8) -> SlotMetadata {
+    fn save_slots_claimed_elsewhere(
+        &self,
+        session: SessionId,
+        program: &ProgramId,
+    ) -> BTreeSet<u16> {
+        self.sessions
+            .iter()
+            .filter(|(id, _)| **id != session)
+            .filter_map(|(_, other)| other.machine_context.as_ref())
+            .filter(|context| {
+                context
+                    .machine
+                    .program_specification()
+                    .is_some_and(|specification| specification.id == *program)
+            })
+            .filter_map(|context| context.save_slot)
+            .collect()
+    }
+
+    fn available_save_slot(
+        &self,
+        session: SessionId,
+        program: &ProgramId,
+        directory: &Path,
+    ) -> Option<u16> {
+        let claimed = self.save_slots_claimed_elsewhere(session, program);
+
+        std::iter::once(active_save_slot(directory))
+            .chain(0..=u16::MAX)
+            .find(|slot| !claimed.contains(slot))
+    }
+
+    fn is_save_slot_claimed_elsewhere(&self, session: SessionId, slot: u16) -> bool {
+        self.machine(session)
+            .and_then(|machine| machine.program_specification())
+            .is_some_and(|specification| {
+                self.save_slots_claimed_elsewhere(session, &specification.id)
+                    .contains(&slot)
+            })
+    }
+
+    pub fn slot_metadata(&self, session: SessionId, kind: SlotKind, slot: u16) -> SlotMetadata {
         self.slot_directory(session, kind)
             .map(|directory| read_metadata(&directory, slot))
             .unwrap_or_default()
@@ -560,7 +615,7 @@ impl<P: Platform> FrontendCore<P> {
         &self,
         session: SessionId,
         kind: SlotKind,
-        slot: u8,
+        slot: u16,
         metadata: &SlotMetadata,
     ) {
         let Some(directory) = self.slot_directory(session, kind) else {
@@ -572,12 +627,15 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn delete_slot(&self, session: SessionId, kind: SlotKind, slot: u8) {
+    pub fn delete_slot(&self, session: SessionId, kind: SlotKind, slot: u16) {
         let Some(directory) = self.slot_directory(session, kind) else {
             return;
         };
 
-        if kind == SlotKind::Save && slot == active_save_slot(&directory) {
+        if kind == SlotKind::Save
+            && (slot == self.active_save_slot(session)
+                || self.is_save_slot_claimed_elsewhere(session, slot))
+        {
             tracing::warn!("Cannot delete the save slot currently in use");
 
             return;
@@ -594,26 +652,39 @@ impl<P: Platform> FrontendCore<P> {
             .unwrap_or_default()
     }
 
-    pub fn next_free_slot(&self, session: SessionId, kind: SlotKind) -> Option<u8> {
-        next_free_slot(&self.slot_directory(session, kind)?, kind)
+    pub fn next_free_slot(&self, session: SessionId, kind: SlotKind) -> Option<u16> {
+        let claimed = match kind {
+            SlotKind::Save => {
+                let specification = self.machine(session)?.program_specification()?;
+
+                self.save_slots_claimed_elsewhere(session, &specification.id)
+            }
+            SlotKind::Snapshot => BTreeSet::default(),
+        };
+
+        next_free_slot(&self.slot_directory(session, kind)?, kind, &claimed)
     }
 
-    pub fn slot_screenshot(&self, session: SessionId, slot: u8) -> Option<OwnedTexture<Srgba<u8>>> {
+    pub fn slot_screenshot(
+        &self,
+        session: SessionId,
+        slot: u16,
+    ) -> Option<OwnedTexture<Srgba<u8>>> {
         snapshot::read_screenshot(&self.slot_directory(session, SlotKind::Snapshot)?, slot)
     }
 
-    pub fn active_snapshot_slot(&self) -> u8 {
+    pub fn active_snapshot_slot(&self) -> u16 {
         self.environment.active_snapshot_slot.0
     }
 
-    pub fn set_active_snapshot_slot(&mut self, slot: u8) {
+    pub fn set_active_snapshot_slot(&mut self, slot: u16) {
         self.environment.active_snapshot_slot = Wrapping(slot);
     }
 
     pub fn store_snapshot(
         &self,
         session: SessionId,
-        slot: u8,
+        slot: u16,
         graphics_runtime: &P::GraphicsRuntime,
     ) {
         let (Some(context), Some(directory)) = (
@@ -674,7 +745,7 @@ impl<P: Platform> FrontendCore<P> {
         .is_some()
     }
 
-    pub fn load_snapshot(&self, session: SessionId, slot: u8) {
+    pub fn load_snapshot(&self, session: SessionId, slot: u16) {
         if self.load_snapshot_file(session, |directory| {
             snapshot::snapshot_path(directory, slot)
         }) {
@@ -710,15 +781,22 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn active_save_slot(&self, session: SessionId) -> u8 {
-        self.slot_directory(session, SlotKind::Save)
-            .map_or(0, |directory| active_save_slot(&directory))
+    pub fn active_save_slot(&self, session: SessionId) -> u16 {
+        self.machine_context(session)
+            .and_then(|context| context.save_slot)
+            .unwrap_or_default()
     }
 
-    pub fn use_save_slot(&mut self, session: SessionId, slot: u8) {
+    pub fn use_save_slot(&mut self, session: SessionId, slot: u16) {
         let Some(directory) = self.slot_directory(session, SlotKind::Save) else {
             return;
         };
+
+        if self.is_save_slot_claimed_elsewhere(session, slot) {
+            tracing::error!("Save slot {} is already in use", slot);
+
+            return;
+        }
 
         let Some(specification) = self
             .machine(session)

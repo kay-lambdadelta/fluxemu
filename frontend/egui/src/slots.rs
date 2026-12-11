@@ -26,7 +26,7 @@ const DETAIL_IMAGE_WIDTH_FRACTION: f32 = 0.6;
 
 #[derive(Debug)]
 struct Detail {
-    slot: u8,
+    slot: u16,
     name: String,
     notes: String,
     multiline_name: bool,
@@ -37,19 +37,19 @@ struct Detail {
 pub struct SlotList {
     slots: Vec<SlotInfo>,
     last_refresh: Option<Instant>,
-    thumbnails: HashMap<(u8, SystemTime), Option<TextureHandle>>,
+    thumbnails: HashMap<(u16, SystemTime), Option<TextureHandle>>,
     detail: Option<Detail>,
-    pending_delete: Option<u8>,
+    pending_delete: Option<u16>,
 }
 
 enum Action {
     New,
-    Store(u8),
-    Load(u8),
-    Activate(u8),
-    UseSave(u8),
-    Delete(u8),
-    OpenDetail(u8),
+    Store(u16),
+    Load(u16),
+    Activate(u16),
+    UseSave(u16),
+    Delete(u16),
+    OpenDetail(u16),
     SaveDetail,
     CloseDetail,
     UndoLoad,
@@ -207,7 +207,7 @@ impl<P: Platform> Frontend<P> {
         ui: &mut Ui,
         kind: SlotKind,
         info: &SlotInfo,
-        active_slot: u8,
+        active_slot: u16,
         actions: &mut Vec<Action>,
     ) {
         ui.horizontal_top(|ui| {
@@ -305,7 +305,7 @@ impl<P: Platform> Frontend<P> {
         ui: &mut Ui,
         kind: SlotKind,
         info: &SlotInfo,
-        active_slot: u8,
+        active_slot: u16,
         actions: &mut Vec<Action>,
     ) {
         let is_active = info.slot == active_slot;

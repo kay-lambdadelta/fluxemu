@@ -22,27 +22,24 @@ pub(crate) fn program_directory(root: &Path, id: &ProgramId) -> PathBuf {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ActiveSlot {
-    slot: u8,
+    slot: u16,
 }
 
-pub(crate) fn active_save_slot(directory: &Path) -> u8 {
+pub(crate) fn active_save_slot(directory: &Path) -> u16 {
     std::fs::read_to_string(directory.join(ACTIVE_SLOT_FILE))
         .ok()
         .and_then(|contents| toml::from_str::<ActiveSlot>(&contents).ok())
         .map_or(0, |active| active.slot)
 }
 
-pub(crate) fn set_active_save_slot(directory: &Path, slot: u8) -> std::io::Result<()> {
+pub(crate) fn set_active_save_slot(directory: &Path, slot: u16) -> std::io::Result<()> {
     let contents = toml::to_string(&ActiveSlot { slot })
         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
 
     write_atomically(&directory.join(ACTIVE_SLOT_FILE), contents.as_bytes())
 }
 
-pub(crate) fn save_path(root: &Path, id: &ProgramId) -> PathBuf {
-    let directory = program_directory(root, id);
-    let slot = active_save_slot(&directory);
-
+pub(crate) fn save_path(directory: &Path, slot: u16) -> PathBuf {
     directory.join(format!("{slot}.save"))
 }
 

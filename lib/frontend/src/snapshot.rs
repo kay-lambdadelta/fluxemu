@@ -16,7 +16,7 @@ const UNDO_LOAD_FILE: &str = "undo-load.snapshot";
 const UNDO_STORE_FILE: &str = "undo-save.snapshot";
 const UNDO_STORE_SLOT_FILE: &str = "undo-save.slot";
 
-pub(crate) fn snapshot_path(directory: &Path, slot: u8) -> PathBuf {
+pub(crate) fn snapshot_path(directory: &Path, slot: u16) -> PathBuf {
     directory.join(format!("{slot}.snapshot"))
 }
 
@@ -40,7 +40,7 @@ fn encode_screenshot(screenshot: &OwnedTexture<Srgba<u8>>) -> Option<Vec<u8>> {
     Some(output)
 }
 
-pub(crate) fn read_screenshot(directory: &Path, slot: u8) -> Option<OwnedTexture<Srgba<u8>>> {
+pub(crate) fn read_screenshot(directory: &Path, slot: u16) -> Option<OwnedTexture<Srgba<u8>>> {
     let bytes = std::fs::read(snapshot_path(directory, slot).with_extension("webp")).ok()?;
 
     let image = image::load_from_memory_with_format(&bytes, ImageFormat::WebP)
@@ -77,7 +77,7 @@ fn write_screenshot(path: &Path, screenshot: Option<OwnedTexture<Srgba<u8>>>) {
     }
 }
 
-fn back_up_slot(directory: &Path, slot: u8) -> std::io::Result<()> {
+fn back_up_slot(directory: &Path, slot: u16) -> std::io::Result<()> {
     let path = snapshot_path(directory, slot);
 
     if !path.exists() {
@@ -104,7 +104,7 @@ fn back_up_slot(directory: &Path, slot: u8) -> std::io::Result<()> {
 pub(crate) fn store_snapshot(
     machine: &Arc<Machine>,
     directory: PathBuf,
-    slot: u8,
+    slot: u16,
     runtime: &Handle,
     capture_screenshot: impl FnOnce(&ExclusiveRuntimeGuard<'_>) -> Option<OwnedTexture<Srgba<u8>>>,
 ) -> Option<JoinHandle<()>> {
@@ -222,7 +222,7 @@ pub(crate) fn can_undo_store(directory: &Path) -> bool {
     directory.join(UNDO_STORE_SLOT_FILE).exists()
 }
 
-pub(crate) fn undo_store(directory: &Path) -> std::io::Result<Option<u8>> {
+pub(crate) fn undo_store(directory: &Path) -> std::io::Result<Option<u16>> {
     let slot = match std::fs::read_to_string(directory.join(UNDO_STORE_SLOT_FILE)) {
         Ok(slot) => slot,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
