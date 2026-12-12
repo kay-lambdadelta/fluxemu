@@ -262,6 +262,10 @@ impl ExclusiveRuntimeGuard<'_> {
 
         restore_memory_maps(runtime);
 
+        for input_device in machine.input_devices.values() {
+            input_device.collapse();
+        }
+
         for path in component_paths {
             registry
                 .interact_dyn(path, Period::ZERO, |component| component.state_restored())

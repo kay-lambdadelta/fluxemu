@@ -21,7 +21,7 @@ use crate::{
     CURRENT_THREAD_RUNTIME_HANDLE, DispatchGuard, RuntimeHandle,
     component::{ComponentRegistry, ComponentRegistryData},
     graphics::{DisplayGeometry, Handle},
-    input::ErasedGuestInputDevice,
+    input::{ErasedGuestInputDevice, LateInput},
     machine::builder::MachineBuilder,
     memory::{AddressSpace, AddressSpaceData, AddressSpaceId, MemoryRegistryData},
     path::{ComponentPath, ResourcePath},
@@ -198,34 +198,59 @@ impl RuntimeGuard<'_> {
         self.runtime.machine().scheduler.start_time()
     }
 
-    /// Insert inputs into the machine, storing them into the guest device state
-    #[inline]
+    /// Insert inputs into the machine at the earliest timestamp no component has passed
     pub fn insert_inputs<'a>(
         &self,
         path: &ResourcePath,
         inputs: impl IntoIterator<Item = (&'a RawValue, InputState)>,
     ) {
-        let guest_input_device = self.runtime.machine().input_devices.get(path).unwrap();
+        let scheduler = &self.runtime.machine().scheduler;
+        let input_horizon = scheduler.lock_input_horizon();
 
-        self.component_registry()
-            .interact_dyn(
-                path.parent().unwrap(),
-                self.safe_advance_timestamp(),
-                |_| {
-                    for (input, value) in inputs {
-                        if !guest_input_device.set_state(input, value) {
-                            tracing::warn!(
-                                "Ignoring input {} {:?}, which {} does not have as a whole input \
-                                 of that shape",
-                                input,
-                                value,
-                                path
-                            );
-                        }
-                    }
-                },
-            )
-            .unwrap();
+        self.write_inputs(path, *input_horizon, inputs);
+    }
+
+    pub fn insert_inputs_at<'a>(
+        &self,
+        path: &ResourcePath,
+        timestamp: Period,
+        inputs: impl IntoIterator<Item = (&'a RawValue, InputState)>,
+    ) -> Result<(), LateInput> {
+        let scheduler = &self.runtime.machine().scheduler;
+        let input_horizon = scheduler.lock_input_horizon();
+
+        if timestamp < *input_horizon {
+            return Err(LateInput {
+                timestamp,
+                horizon: *input_horizon,
+            });
+        }
+
+        self.write_inputs(path, timestamp, inputs);
+
+        Ok(())
+    }
+
+    fn write_inputs<'a>(
+        &self,
+        path: &ResourcePath,
+        timestamp: Period,
+        inputs: impl IntoIterator<Item = (&'a RawValue, InputState)>,
+    ) {
+        let machine = self.runtime.machine();
+        let guest_input_device = machine.input_devices.get(path).unwrap();
+        let settled_until = machine.scheduler.safe_advance_timestamp();
+
+        for (input, value) in inputs {
+            if !guest_input_device.insert_state(input, timestamp, value, settled_until) {
+                tracing::warn!(
+                    "Ignoring input {} {:?}, which {} does not have as a whole input of that shape",
+                    input,
+                    value,
+                    path
+                );
+            }
+        }
     }
 
     /// List all the framebuffers inside this machine

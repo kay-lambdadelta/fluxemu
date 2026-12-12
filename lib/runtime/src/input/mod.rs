@@ -5,8 +5,12 @@ use nalgebra::Vector2;
 use ron::value::RawValue;
 use rustc_hash::FxBuildHasher;
 use serde::{Serialize, de::DeserializeOwned};
+use thiserror::Error;
 
-use crate::path::ResourcePath;
+use crate::{DispatchGuard, path::ResourcePath, scheduler::Period};
+
+#[cfg(test)]
+mod tests;
 
 pub trait GuestInput:
     Copy + Debug + Eq + Hash + Serialize + DeserializeOwned + Send + Sync + 'static
@@ -19,6 +23,68 @@ pub trait GuestInput:
 
     fn split(self) -> (Self, DirectionPart) {
         (self, DirectionPart::All)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("Input at {timestamp} is before the input horizon {horizon}")]
+pub struct LateInput {
+    pub timestamp: Period,
+    pub horizon: Period,
+}
+
+#[derive(Debug, Clone)]
+struct InputTimeline {
+    settled: InputState,
+    changes: Vec<(Period, InputState)>,
+}
+
+impl InputTimeline {
+    fn new(state: InputState) -> Self {
+        Self {
+            settled: state,
+            changes: Vec::new(),
+        }
+    }
+
+    fn at(&self, timestamp: Period) -> InputState {
+        self.changes
+            .iter()
+            .rev()
+            .find(|(change_timestamp, _)| *change_timestamp <= timestamp)
+            .map_or(self.settled, |(_, state)| *state)
+    }
+
+    fn latest(&self) -> InputState {
+        self.changes
+            .last()
+            .map_or(self.settled, |(_, state)| *state)
+    }
+
+    fn settle(&mut self, settled_until: Period) {
+        let settled_count = self
+            .changes
+            .partition_point(|(change_timestamp, _)| *change_timestamp <= settled_until);
+
+        if let Some((_, state)) = self.changes.drain(..settled_count).next_back() {
+            self.settled = state;
+        }
+    }
+
+    fn insert(&mut self, timestamp: Period, state: InputState) {
+        let index = self
+            .changes
+            .partition_point(|(change_timestamp, _)| *change_timestamp < timestamp);
+
+        match self.changes.get_mut(index) {
+            Some(change) if change.0 == timestamp => change.1 = state,
+            _ => self.changes.insert(index, (timestamp, state)),
+        }
+    }
+
+    fn collapse(&mut self) {
+        self.settled = self.latest();
+        self.changes.clear();
     }
 }
 
@@ -51,14 +117,22 @@ pub trait ErasedGuestInputDevice: Debug + Send + Sync {
 
     fn resolve(&self, input: &RawValue) -> Option<ResolvedGuestInput>;
 
-    /// Sets the state of a whole input on this device, returning false if the device has no such input or the value has the wrong shape
-    fn set_state(&self, input: &RawValue, value: InputState) -> bool;
+    /// Sets the state of a whole input on this device from the timestamp onward, returning false if the device has no such input or the value has the wrong shape
+    fn insert_state(
+        &self,
+        input: &RawValue,
+        timestamp: Period,
+        value: InputState,
+        settled_until: Period,
+    ) -> bool;
+
+    fn collapse(&self);
 }
 
 /// Input state for a components registered input device
 #[derive(Debug)]
 pub struct GuestInputDevice<T: GuestInput> {
-    state: scc::HashMap<T, InputState>,
+    timelines: scc::HashMap<T, InputTimeline>,
     metadata: GuestInputDeviceMetadata,
 }
 
@@ -67,7 +141,7 @@ impl<T: GuestInput> GuestInputDevice<T> {
         path: ResourcePath,
         default_mappings: impl IntoIterator<Item = (InputId, T)>,
     ) -> Self {
-        let state = scc::HashMap::default();
+        let timelines = scc::HashMap::default();
 
         let inputs = T::all()
             .map(|input| {
@@ -80,7 +154,9 @@ impl<T: GuestInput> GuestInputDevice<T> {
                 let shape = input.shape();
 
                 assert!(
-                    state.insert_sync(input, shape.neutral()).is_ok(),
+                    timelines
+                        .insert_sync(input, InputTimeline::new(shape.neutral()))
+                        .is_ok(),
                     "Duplicate input {input:?} on {path}"
                 );
 
@@ -92,7 +168,7 @@ impl<T: GuestInput> GuestInputDevice<T> {
             .collect();
 
         Self {
-            state,
+            timelines,
             metadata: GuestInputDeviceMetadata {
                 path,
                 inputs,
@@ -107,9 +183,11 @@ impl<T: GuestInput> GuestInputDevice<T> {
     #[inline]
     pub fn get(&self, input: T) -> InputState {
         let (whole, part) = input.split();
+        let timestamp = DispatchGuard::current_timestamp()
+            .expect("Guest inputs can only be read within an interact call");
 
-        self.state
-            .read_sync(&whole, |_, value| *value)
+        self.timelines
+            .read_sync(&whole, |_, timeline| timeline.at(timestamp))
             .and_then(|value| value.part(part))
             .unwrap_or_else(|| panic!("Input {input:?} not found on {}", self.metadata.path))
     }
@@ -145,7 +223,13 @@ impl<T: GuestInput> ErasedGuestInputDevice for GuestInputDevice<T> {
         })
     }
 
-    fn set_state(&self, input: &RawValue, value: InputState) -> bool {
+    fn insert_state(
+        &self,
+        input: &RawValue,
+        timestamp: Period,
+        value: InputState,
+        settled_until: Period,
+    ) -> bool {
         let Ok(input) = input.into_rust::<T>() else {
             return false;
         };
@@ -154,8 +238,19 @@ impl<T: GuestInput> ErasedGuestInputDevice for GuestInputDevice<T> {
             return false;
         }
 
-        self.state
-            .update_sync(&input, |_, value_ref| *value_ref = value)
+        self.timelines
+            .update_sync(&input, |_, timeline| {
+                timeline.settle(settled_until);
+                timeline.insert(timestamp, value);
+            })
             .is_some()
+    }
+
+    fn collapse(&self) {
+        self.timelines.retain_sync(|_, timeline| {
+            timeline.collapse();
+
+            true
+        });
     }
 }

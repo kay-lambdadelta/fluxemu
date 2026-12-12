@@ -212,6 +212,13 @@ impl DispatchGuard {
     }
 
     #[inline]
+    pub fn current_timestamp() -> Option<Period> {
+        CURRENT_DISPATCH_COMPONENT.get()?;
+
+        Some(CURRENT_DISPATCH_TIMESTAMP.get())
+    }
+
+    #[inline]
     pub fn advance(timestamp: Period) {
         CURRENT_DISPATCH_TIMESTAMP.set(timestamp);
     }

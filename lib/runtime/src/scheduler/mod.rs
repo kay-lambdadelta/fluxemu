@@ -2,7 +2,7 @@ use std::{
     borrow::Cow,
     fmt::Debug,
     sync::{
-        Mutex,
+        Mutex, MutexGuard,
         atomic::{AtomicU32, Ordering},
     },
 };
@@ -25,6 +25,7 @@ pub mod task;
 #[derive(Debug, Default)]
 pub struct Scheduler {
     pub queue: Queue,
+    input_horizon: Mutex<Period>,
     safe_advance_timestamp: Mutex<Period>,
     start_time: Period,
 }
@@ -35,7 +36,14 @@ impl Scheduler {
     }
 
     pub(crate) fn set_safe_advance_timestamp(&self, timestamp: Period) {
+        let mut input_horizon = self.input_horizon.lock().unwrap();
+
         *self.safe_advance_timestamp.lock().unwrap() = timestamp;
+        *input_horizon = timestamp;
+    }
+
+    pub(crate) fn lock_input_horizon(&self) -> MutexGuard<'_, Period> {
+        self.input_horizon.lock().unwrap()
     }
 
     pub fn start_time(&self) -> Period {
@@ -43,7 +51,13 @@ impl Scheduler {
     }
 
     pub fn run(&self, component_registry: ComponentRegistry<'_>, allocated_time: Period) {
-        let target = self.safe_advance_timestamp() + allocated_time;
+        let target = {
+            let mut input_horizon = self.input_horizon.lock().unwrap();
+            let target = self.safe_advance_timestamp() + allocated_time;
+            *input_horizon = target;
+
+            target
+        };
 
         self.queue
             .handle_deadlines_until(target, component_registry);
