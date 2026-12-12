@@ -16,7 +16,6 @@ use fluxemu_runtime::{
 };
 use input::{Chip8Key, Chip8KeyCode};
 use instruction::Register;
-use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
 use super::Chip8Mode;
@@ -72,18 +71,6 @@ pub struct ProcessorState {
     // What chip8 mode we are currently in
     mode: Chip8Mode,
     random_generator: PersistentRandomGenerator,
-}
-
-impl Default for ProcessorState {
-    fn default() -> Self {
-        Self {
-            stack: heapless::Vec::default(),
-            registers: Chip8ProcessorRegisters::default(),
-            execution_state: ExecutionState::Normal,
-            mode: Chip8Mode::default(),
-            random_generator: PersistentRandomGenerator::from_rng(&mut rand::rng()),
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -219,8 +206,11 @@ impl<P: Platform> ComponentConfig<P> for ProcessorConfig<P::GraphicsApi> {
         component_builder: ComponentBuilder<P, Self::Component>,
     ) -> Result<Self::Component, Box<dyn std::error::Error>> {
         let state = ProcessorState {
+            stack: heapless::Vec::default(),
+            registers: Chip8ProcessorRegisters::default(),
+            execution_state: ExecutionState::Normal,
             mode: self.force_mode.unwrap_or(Chip8Mode::Chip8),
-            ..ProcessorState::default()
+            random_generator: component_builder.random_generator(),
         };
 
         let (_component_builder, keypad) = component_builder

@@ -8,6 +8,7 @@ use fluxemu_graphics::api::GraphicsApi;
 use fluxemu_input::InputId;
 use fluxemu_platform::Platform;
 use fluxemu_program::{ProgramManager, RomId};
+use rand::SeedableRng;
 
 use crate::{
     component::{Component, ComponentHandle, TaskEntry, config::ComponentConfig},
@@ -16,6 +17,7 @@ use crate::{
     machine::builder::{ComponentLateInitializer, MachineBuilder, MachineError, RomRequirement},
     memory::{Address, AddressSpaceId, MemoryMapCommand},
     path::{ComponentPath, ResourcePath},
+    persistence::PersistentRandomGenerator,
     scheduler::{
         Period,
         event::EventMode,
@@ -73,6 +75,12 @@ impl<P: Platform, C: Component> ComponentBuilder<'_, P, C> {
 
     pub fn program_manager(&self) -> &ProgramManager {
         self.machine_builder.program_manager()
+    }
+
+    pub fn random_generator(&self) -> PersistentRandomGenerator {
+        let seed = blake3::keyed_hash(&self.machine_builder.seed, self.path.to_string().as_bytes());
+
+        PersistentRandomGenerator::from_seed(*seed.as_bytes())
     }
 
     /// Insert a component into the machine

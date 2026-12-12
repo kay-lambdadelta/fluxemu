@@ -133,7 +133,8 @@ impl Context {
     ) -> Arc<Machine> {
         self.runtime.block_on(async {
             let machine =
-                Machine::build_test(Some(specification.clone()), self.program_manager.clone());
+                Machine::build_test(Some(specification.clone()), self.program_manager.clone())
+                    .seed([0x34; 32]);
 
             system
                 .build(S::Quirks::default(), machine)

@@ -29,6 +29,7 @@ use fluxemu_runtime::{
 };
 use nalgebra::Point2;
 use palette::{Srgba, named::BLACK};
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use strum::FromRepr;
 
@@ -135,6 +136,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
         component_builder: ComponentBuilder<P, Self::Component>,
     ) -> Result<Self::Component, Box<dyn core::error::Error>> {
         let period = R::ppu_period();
+        let mut random_generator = component_builder.random_generator();
 
         let (component_builder, framebuffer_path) = component_builder
             .bus_master(self.cpu_address_space)
@@ -211,7 +213,7 @@ impl<R: Region, P: Platform> ComponentConfig<P> for PpuConfig<R> {
                 cycle_counter: Point2::new(1, R::PRERENDER_SCANLINE),
                 oam: OamState {
                     data: PrivateRam::new(core::array::from_fn(|index| {
-                        let value: u8 = rand::random();
+                        let value: u8 = random_generator.random();
 
                         if index % 4 == 2 {
                             value & 0b1110_0011

@@ -70,6 +70,7 @@ pub struct MachineBuilder<P: Platform> {
     pub(super) required_memory_regions:
         HashMap<ResourcePath, RegionInitializationData, FxBuildHasher>,
     pub(super) scheduler: Scheduler,
+    pub(super) seed: [u8; 32],
 }
 
 impl<P: Platform> MachineBuilder<P> {
@@ -90,7 +91,14 @@ impl<P: Platform> MachineBuilder<P> {
             framebuffer_display_geometries: HashMap::default(),
             audio_channels: HashSet::default(),
             scheduler: Scheduler::default(),
+            seed: rand::random(),
         }
+    }
+
+    pub fn seed(mut self, seed: [u8; 32]) -> Self {
+        self.seed = seed;
+
+        self
     }
 
     pub fn system_id(&self) -> Option<SystemId> {
