@@ -105,7 +105,7 @@ const DEFAULT_MAPPINGS: [(InputId, StandardControllerButton); 13] = [
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct StandardControllerState {
-    current_read: u8,
+    shift_register: u8,
     strobe: bool,
 }
 
@@ -115,27 +115,38 @@ pub struct StandardController {
     state: StandardControllerState,
 }
 
+impl StandardController {
+    fn sample_buttons(&self) -> u8 {
+        REPORT_ORDER
+            .iter()
+            .enumerate()
+            .fold(0, |shift_register, (bit, button)| {
+                shift_register | (self.input_device.is_held(*button) as u8) << bit
+            })
+    }
+}
+
 impl PortDevice for StandardController {
     fn set_strobe(&mut self, strobe: bool) {
-        self.state.strobe = strobe;
-
-        if strobe {
-            self.state.current_read = 0;
+        if self.state.strobe && !strobe {
+            self.state.shift_register = self.sample_buttons();
         }
+
+        self.state.strobe = strobe;
     }
 
     fn read(&mut self, avoid_side_effects: bool) -> u8 {
-        let Some(&button) = REPORT_ORDER.get(usize::from(self.state.current_read)) else {
-            return 1;
-        };
-
-        let pressed = self.input_device.is_held(button);
-
-        if !avoid_side_effects && !self.state.strobe {
-            self.state.current_read += 1;
+        if self.state.strobe {
+            return self.input_device.is_held(StandardControllerButton::A) as u8;
         }
 
-        pressed as u8
+        let bit = self.state.shift_register & 1;
+
+        if !avoid_side_effects {
+            self.state.shift_register = (self.state.shift_register >> 1) | 0b1000_0000;
+        }
+
+        bit
     }
 }
 
