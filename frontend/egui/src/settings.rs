@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use egui::{ComboBox, Grid, ScrollArea, Slider, Ui, ViewportCommand, WidgetText};
 use fluxemu_environment::graphics::GraphicsApi;
 use fluxemu_frontend::Platform;
@@ -116,11 +118,46 @@ impl<P: Platform> Frontend<P> {
                 });
             });
 
+            section(ui, t!("settings.simulation"), |ui| {
+                Grid::new("simulation_settings")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        let old_speed = self.core.speed(self.session).unwrap_or(1.0);
+                        let old_fast_forward_speed =
+                            self.core.environment().simulation.fast_forward_speed;
+                        let mut speed = old_speed;
+                        let mut fast_forward_speed = old_fast_forward_speed;
+
+                        ui.label(t!("settings.speed"));
+                        ui.add(speed_slider(&mut speed, 0.1..=4.0));
+                        ui.end_row();
+
+                        ui.label(t!("settings.fast_forward_speed"));
+                        ui.add(speed_slider(&mut fast_forward_speed, 1.0..=16.0));
+                        ui.end_row();
+
+                        if speed != old_speed {
+                            self.core.set_speed(self.session, speed);
+                        }
+
+                        if fast_forward_speed != old_fast_forward_speed {
+                            self.core.set_fast_forward_speed(fast_forward_speed);
+                        }
+                    });
+            });
+
             section(ui, t!("rom_stores.heading"), |ui| {
                 self.rom_store_editor.show(ui, &mut self.core);
             });
         });
     }
+}
+
+fn speed_slider(speed: &mut f32, range: RangeInclusive<f32>) -> Slider<'_> {
+    Slider::new(speed, range)
+        .logarithmic(true)
+        .custom_formatter(|value, _| format!("{value:.2}x"))
+        .custom_parser(|text| text.replace('x', "").trim().parse::<f64>().ok())
 }
 
 fn section(ui: &mut Ui, title: impl Into<WidgetText>, add_contents: impl FnOnce(&mut Ui)) {

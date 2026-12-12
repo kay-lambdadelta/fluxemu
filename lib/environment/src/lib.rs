@@ -7,7 +7,9 @@ use fluxemu_program::RomStoreSpecification;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::{graphics::GraphicsSettings, input::HostGamepadConfiguration};
+use crate::{
+    graphics::GraphicsSettings, input::HostGamepadConfiguration, simulation::SimulationSettings,
+};
 
 /// Audio related config types
 pub mod audio;
@@ -15,12 +17,14 @@ pub mod audio;
 pub mod graphics;
 /// Input configuration
 pub mod input;
+pub mod simulation;
 
 #[derive(Config, Serialize, Deserialize, Debug, Clone)]
 pub struct Environment {
     pub gamepads: BTreeMap<HostInputDeviceId, HostGamepadConfiguration>,
     pub graphics: GraphicsSettings,
     pub audio: AudioSettings,
+    pub simulation: SimulationSettings,
     pub file_browser_home_directory: PathBuf,
     #[config(env = "FLUXEMU_LOG_LOCATION")]
     pub log_location: PathBuf,

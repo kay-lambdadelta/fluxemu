@@ -58,6 +58,10 @@ impl<P: Platform> FrontendCore<P> {
             &mut deferred_hotkey,
         );
 
+        if let Some(session) = self.sessions.get(&session) {
+            session.apply_speed(self.environment.simulation.fast_forward_speed);
+        }
+
         match deferred_hotkey {
             Some(Hotkey::LoadSnapshot) => self.load_snapshot(session, self.active_snapshot_slot()),
             Some(Hotkey::StoreSnapshot) => {
@@ -147,7 +151,11 @@ impl<P: Platform> FrontendCore<P> {
                         Hotkey::ToggleDebugOverlay => {
                             self.events.push(FrontendEvent::DebugOverlayToggleRequested);
                         }
-                        Hotkey::FastForward => {}
+                        Hotkey::FastForward => {
+                            if let Some(session) = self.sessions.get_mut(&session) {
+                                session.fast_forward = true;
+                            }
+                        }
                         Hotkey::LoadSnapshot
                         | Hotkey::StoreSnapshot
                         | Hotkey::UndoLoadSnapshot
@@ -172,6 +180,11 @@ impl<P: Platform> FrontendCore<P> {
                         }
                     }
                 }
+            } else if was_activated
+                && *hotkey_action == Hotkey::FastForward
+                && let Some(session) = self.sessions.get_mut(&session)
+            {
+                session.fast_forward = false;
             }
         }
 
@@ -186,16 +199,18 @@ impl<P: Platform> FrontendCore<P> {
         // Ignore if that key participated in a hotkey(s)
         if !was_relevant_for_hotkeys {
             if machine_has_focus {
-                if let Some(Session {
-                    machine_context:
-                        Some(MachineContext {
-                            machine,
-                            controller,
-                            ..
-                        }),
-                    controlling_input_devices,
-                    ..
-                }) = self.sessions.get(&session)
+                if let Some(
+                    session_state @ Session {
+                        machine_context:
+                            Some(MachineContext {
+                                machine,
+                                controller,
+                                ..
+                            }),
+                        controlling_input_devices,
+                        ..
+                    },
+                ) = self.sessions.get(&session)
                     && !controller.get_paused()
                     && let Some(program_specification) = machine.program_specification()
                 {
@@ -261,7 +276,8 @@ impl<P: Platform> FrontendCore<P> {
                             })
                             .collect();
 
-                        runtime_guard.insert_inputs(
+                        session_state.deliver_live_inputs(
+                            &runtime_guard,
                             guest_input_device_path,
                             combined_inputs
                                 .iter()
@@ -278,11 +294,13 @@ impl<P: Platform> FrontendCore<P> {
     }
 
     pub(super) fn apply_held_inputs(&self, session: SessionId) {
-        let Some(Session {
-            machine_context: Some(MachineContext { machine, .. }),
-            controlling_input_devices,
-            ..
-        }) = self.sessions.get(&session)
+        let Some(
+            session_state @ Session {
+                machine_context: Some(MachineContext { machine, .. }),
+                controlling_input_devices,
+                ..
+            },
+        ) = self.sessions.get(&session)
         else {
             return;
         };
@@ -345,7 +363,7 @@ impl<P: Platform> FrontendCore<P> {
                 })
                 .collect();
 
-            runtime_guard.insert_inputs(guest_input_device_path, held_inputs);
+            session_state.deliver_live_inputs(&runtime_guard, guest_input_device_path, held_inputs);
         }
     }
 

@@ -19,7 +19,8 @@ use fluxemu_program::{
 };
 use fluxemu_runtime::{
     graphics::{DisplayGeometry, JobQueue, Resources},
-    machine::{Machine, builder::SealedMachineBuilder},
+    machine::{Machine, RuntimeGuard, builder::SealedMachineBuilder},
+    persistence::SnapshotError,
 };
 use indexmap::IndexMap;
 use nalgebra::Vector2;
@@ -31,7 +32,10 @@ use tokio::{
 };
 
 use self::{input::HostInputDeviceState, session::Session};
-pub use self::{input::InputRouting, session::SessionId};
+pub use self::{
+    input::InputRouting,
+    session::{LiveInputChange, LiveInputTarget, SessionId},
+};
 #[cfg(feature = "shader-support")]
 use crate::shader::{ShaderManager, ShaderScan};
 use crate::{
@@ -361,6 +365,42 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
+    pub fn set_speed(&mut self, session: SessionId, speed: f32) {
+        let fast_forward_speed = self.environment.simulation.fast_forward_speed;
+
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.speed = speed;
+            session.apply_speed(fast_forward_speed);
+        }
+    }
+
+    pub fn set_fast_forward_speed(&mut self, speed: f32) {
+        self.environment.simulation.fast_forward_speed = speed;
+
+        for session in self.sessions.values() {
+            session.apply_speed(speed);
+        }
+    }
+
+    pub fn set_fast_forward(&mut self, session: SessionId, fast_forward: bool) {
+        let fast_forward_speed = self.environment.simulation.fast_forward_speed;
+
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.fast_forward = fast_forward;
+            session.apply_speed(fast_forward_speed);
+        }
+    }
+
+    pub fn speed(&self, session: SessionId) -> Option<f32> {
+        self.sessions.get(&session).map(|session| session.speed)
+    }
+
+    pub fn fast_forward(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|session| session.fast_forward)
+    }
+
     pub fn drain_events(&mut self) -> impl Iterator<Item = FrontendEvent> + use<P> {
         std::mem::take(&mut self.events).into_iter()
     }
@@ -496,8 +536,10 @@ impl<P: Platform> FrontendCore<P> {
             ))
         });
 
+        let fast_forward_speed = self.environment.simulation.fast_forward_speed;
         let session = self.sessions.get_mut(&session).unwrap();
         let controller = Controller::new(machine.clone(), session.audio_mixer.clone());
+        controller.set_speed(session.effective_speed(fast_forward_speed));
 
         // Make sure the simulation is currently running
         controller.set_paused(false);
@@ -755,6 +797,48 @@ impl<P: Platform> FrontendCore<P> {
     pub fn can_undo_load_snapshot(&self, session: SessionId) -> bool {
         self.slot_directory(session, SlotKind::Snapshot)
             .is_some_and(|directory| snapshot::undo_load_path(&directory).exists())
+    }
+
+    pub fn set_live_input_target(&mut self, session: SessionId, target: LiveInputTarget) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.live_input_target = target;
+        }
+    }
+
+    pub fn drain_live_inputs(&self, session: SessionId) -> Vec<LiveInputChange> {
+        self.sessions
+            .get(&session)
+            .map(|session| std::mem::take(&mut *session.queued_live_inputs.lock().unwrap()))
+            .unwrap_or_default()
+    }
+
+    pub fn resimulate(
+        &self,
+        session: SessionId,
+        snapshot: &[u8],
+        prepare: impl FnOnce(&RuntimeGuard<'_>),
+    ) -> Result<(), SnapshotError> {
+        let (Some(context), Some(session)) =
+            (self.machine_context(session), self.sessions.get(&session))
+        else {
+            return Ok(());
+        };
+
+        let runtime_guard = context.machine.enter_runtime_exclusive();
+        let target = runtime_guard.safe_advance_timestamp();
+
+        runtime_guard.load_snapshot(snapshot, self.environment.check_archive_hashes)?;
+        prepare(&runtime_guard);
+
+        let restored = runtime_guard.safe_advance_timestamp();
+
+        if target > restored {
+            runtime_guard.run(target - restored);
+        }
+
+        session.audio_mixer.discard_machine_samples(&runtime_guard);
+
+        Ok(())
     }
 
     pub fn undo_load_snapshot(&self, session: SessionId) {

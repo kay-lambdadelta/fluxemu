@@ -3,6 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     fmt::Debug,
     hash::BuildHasher,
+    ops::Deref,
     rc::{Rc, Weak},
     sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::Duration,
@@ -164,6 +165,14 @@ pub struct ExclusiveRuntimeGuard<'a>(RuntimeGuard<'a>);
 impl ExclusiveRuntimeGuard<'_> {
     pub(crate) fn runtime(&self) -> &RuntimeHandle {
         &self.0.runtime
+    }
+}
+
+impl<'a> Deref for ExclusiveRuntimeGuard<'a> {
+    type Target = RuntimeGuard<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 

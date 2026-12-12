@@ -100,6 +100,15 @@ en = "Audio"
 [settings.volume]
 en = "Volume"
 
+[settings.simulation]
+en = "Simulation"
+
+[settings.speed]
+en = "Speed"
+
+[settings.fast_forward_speed]
+en = "Fast forward speed"
+
 [slots.slot]
 en = "Slot"
 

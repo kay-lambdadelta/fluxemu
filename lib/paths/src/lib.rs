@@ -4,7 +4,9 @@ use std::{
 };
 
 use confique::Config;
-use fluxemu_environment::{Environment, audio::AudioSettings, graphics::GraphicsSettings};
+use fluxemu_environment::{
+    Environment, audio::AudioSettings, graphics::GraphicsSettings, simulation::SimulationSettings,
+};
 use fluxemu_program::RomStoreSpecification;
 use indexmap::IndexMap;
 use ron::{Options, extensions::Extensions, ser::PrettyConfig};
@@ -52,6 +54,7 @@ pub fn load_environment() -> Environment {
             ..Default::default()
         },
         audio: AudioSettings::default(),
+        simulation: SimulationSettings::default(),
         file_browser_home_directory: std::env::home_dir().unwrap_or(STORAGE_DIRECTORY.clone()),
         log_location: STORAGE_DIRECTORY.join("log"),
         database_location: STORAGE_DIRECTORY.join("database.redb"),

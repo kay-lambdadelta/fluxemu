@@ -1,7 +1,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread::JoinHandle,
     time::Duration,
@@ -50,6 +50,7 @@ impl Controller {
         let shared = Arc::new(SharedState {
             paused: AtomicBool::new(true),
             should_exit: AtomicBool::new(false),
+            speed: AtomicU32::new(1.0f32.to_bits()),
             state: Mutex::default(),
         });
 
@@ -80,6 +81,20 @@ impl Controller {
         self.shared.paused.load(Ordering::Relaxed)
     }
 
+    pub fn set_speed(&self, speed: f32) {
+        if !speed.is_finite() || speed <= 0.0 {
+            tracing::error!("Ignoring invalid simulation speed {}", speed);
+
+            return;
+        }
+
+        self.shared.speed.store(speed.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn get_speed(&self) -> f32 {
+        f32::from_bits(self.shared.speed.load(Ordering::Relaxed))
+    }
+
     pub fn get_state_snapshot(&self) -> SimulationControllerState {
         self.shared.state.lock().unwrap().clone()
     }
@@ -89,5 +104,6 @@ impl Controller {
 struct SharedState {
     paused: AtomicBool,
     should_exit: AtomicBool,
+    speed: AtomicU32,
     state: Mutex<SimulationControllerState>,
 }

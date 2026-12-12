@@ -45,7 +45,29 @@ impl AudioMixer {
         self.output.lock().unwrap().volume = volume;
     }
 
-    pub fn extract_machine_samples(&self, runtime_guard: &RuntimeGuard<'_>) {
+    pub fn discard_machine_samples(&self, runtime_guard: &RuntimeGuard<'_>) {
+        for audio_stream_path in runtime_guard.audio_outputs() {
+            let Some(component_path) = audio_stream_path.parent() else {
+                continue;
+            };
+
+            runtime_guard
+                .component_registry()
+                .interact_dyn(
+                    component_path,
+                    runtime_guard.safe_advance_timestamp(),
+                    |component| {
+                        component
+                            .get_audio_channel(audio_stream_path.name())
+                            .audio_ring
+                            .clear();
+                    },
+                )
+                .unwrap();
+        }
+    }
+
+    pub fn extract_machine_samples(&self, runtime_guard: &RuntimeGuard<'_>, speed: f32) {
         let mut producer = self.producer.lock().unwrap();
         let ProducerState {
             interpolaters,
@@ -71,17 +93,15 @@ impl AudioMixer {
                     runtime_guard.safe_advance_timestamp(),
                     |component| {
                         let source = component.get_audio_channel(audio_stream_path.name());
+                        let source_rate = source.sample_rate * speed;
 
                         let interpolater = interpolaters
                             .entry(audio_stream_path.clone())
-                            .or_insert_with(|| {
-                                Nearest::new(source.sample_rate, self.output_sample_rate)
-                            });
+                            .or_insert_with(|| Nearest::new(source_rate, self.output_sample_rate));
 
                         // Audio output changed its sample rate, reset the interpolater
-                        if source.sample_rate != interpolater.source_rate() {
-                            *interpolater =
-                                Nearest::new(source.sample_rate, self.output_sample_rate);
+                        if source_rate != interpolater.source_rate() {
+                            *interpolater = Nearest::new(source_rate, self.output_sample_rate);
                         }
 
                         let frames = source

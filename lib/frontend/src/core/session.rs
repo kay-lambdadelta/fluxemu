@@ -1,9 +1,17 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use fluxemu_graphics::api::GraphicsApi;
-use fluxemu_input::host::HostInputDeviceInstanceId;
-use fluxemu_runtime::{ResourcePath, graphics::Gpu, machine::builder::SealedMachineBuilder};
+use fluxemu_input::{InputState, host::HostInputDeviceInstanceId};
+use fluxemu_runtime::{
+    ResourcePath,
+    graphics::Gpu,
+    machine::{RuntimeGuard, builder::SealedMachineBuilder},
+};
 use indexmap::IndexSet;
+use ron::value::RawValue;
 use tokio::{runtime::Handle, task::JoinHandle};
 
 use super::MachineContext;
@@ -11,6 +19,19 @@ use crate::{Platform, audio::mixer::AudioMixer, graphics::GraphicsRuntime};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(u64);
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LiveInputTarget {
+    #[default]
+    Machine,
+    Queue,
+}
+
+#[derive(Debug, Clone)]
+pub struct LiveInputChange {
+    pub path: ResourcePath,
+    pub inputs: Vec<(Box<RawValue>, InputState)>,
+}
 
 impl SessionId {
     pub(super) fn next(self) -> Self {
@@ -26,6 +47,10 @@ pub(super) struct Session<P: Platform> {
     pub pending_snapshot_stores: Vec<u16>,
     pub audio_mixer: Arc<AudioMixer>,
     pub controlling_input_devices: HashMap<HostInputDeviceInstanceId, IndexSet<ResourcePath>>,
+    pub live_input_target: LiveInputTarget,
+    pub queued_live_inputs: Mutex<Vec<LiveInputChange>>,
+    pub speed: f32,
+    pub fast_forward: bool,
 }
 
 impl<P: Platform> Session<P> {
@@ -38,6 +63,49 @@ impl<P: Platform> Session<P> {
             pending_snapshot_stores: Vec::default(),
             audio_mixer,
             controlling_input_devices: HashMap::default(),
+            live_input_target: LiveInputTarget::default(),
+            queued_live_inputs: Mutex::default(),
+            speed: 1.0,
+            fast_forward: false,
+        }
+    }
+
+    pub fn effective_speed(&self, fast_forward_speed: f32) -> f32 {
+        if self.fast_forward {
+            fast_forward_speed
+        } else {
+            self.speed
+        }
+    }
+
+    pub fn apply_speed(&self, fast_forward_speed: f32) {
+        if let Some(context) = &self.machine_context {
+            context
+                .controller
+                .set_speed(self.effective_speed(fast_forward_speed));
+        }
+    }
+
+    pub fn deliver_live_inputs<'a>(
+        &self,
+        runtime_guard: &RuntimeGuard<'_>,
+        path: &ResourcePath,
+        inputs: impl IntoIterator<Item = (&'a RawValue, InputState)>,
+    ) {
+        match self.live_input_target {
+            LiveInputTarget::Machine => runtime_guard.insert_inputs(path, inputs),
+            LiveInputTarget::Queue => {
+                self.queued_live_inputs
+                    .lock()
+                    .unwrap()
+                    .push(LiveInputChange {
+                        path: path.clone(),
+                        inputs: inputs
+                            .into_iter()
+                            .map(|(input, state)| (input.to_owned(), state))
+                            .collect(),
+                    });
+            }
         }
     }
 

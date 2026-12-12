@@ -109,10 +109,13 @@ pub fn simulation_controller_loop(
             guard.execution_timeslice
         };
 
+        let speed = f32::from_bits(shared.speed.load(Ordering::Relaxed));
+        let guest_timeslice = execution_timeslice * speed;
+
         let runtime_guard = machine.enter_runtime();
         let start = Instant::now();
-        runtime_guard.run_duration(Duration::from_secs_f32(execution_timeslice));
-        audio_mixer.extract_machine_samples(&runtime_guard);
+        runtime_guard.run_duration(Duration::from_secs_f32(guest_timeslice));
+        audio_mixer.extract_machine_samples(&runtime_guard, speed);
         let measured_execution_time = start.elapsed().as_secs_f32();
         drop(runtime_guard);
 
@@ -169,12 +172,11 @@ pub fn simulation_controller_loop(
                 (-total_iteration_time / HARDWARE_SPEED_TIME_CONSTANT.as_secs_f32()).exp();
             let averages = state.execution_averages.map_or(
                 ExecutionAverages {
-                    guest_time: execution_timeslice,
+                    guest_time: guest_timeslice,
                     host_time: measured_execution_time,
                 },
                 |averages| ExecutionAverages {
-                    guest_time: retained * averages.guest_time
-                        + (1.0 - retained) * execution_timeslice,
+                    guest_time: retained * averages.guest_time + (1.0 - retained) * guest_timeslice,
                     host_time: retained * averages.host_time
                         + (1.0 - retained) * measured_execution_time,
                 },
