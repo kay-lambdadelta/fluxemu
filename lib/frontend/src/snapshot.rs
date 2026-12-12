@@ -10,7 +10,7 @@ use image::{ExtendedColorType, ImageFormat, codecs::webp::WebPEncoder};
 use palette::Srgba;
 use tokio::{runtime::Handle, task::JoinHandle};
 
-use crate::{audio::mixer::AudioMixer, core::release_all_inputs, save::write_atomically};
+use crate::{audio::mixer::AudioMixer, save::write_atomically};
 
 const UNDO_LOAD_FILE: &str = "undo-load.snapshot";
 const UNDO_STORE_FILE: &str = "undo-save.snapshot";
@@ -192,7 +192,6 @@ pub(crate) fn load_snapshot(
     drop(guard);
 
     audio_mixer.clear();
-    release_all_inputs(machine);
 
     let backup_path = undo_load_path(directory);
 

@@ -11,7 +11,7 @@ fn eight_way_sector_edge_cosine() -> f32 {
     (3.0 * FRAC_PI_8).cos()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, EnumDiscriminants)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, EnumDiscriminants)]
 #[strum_discriminants(name(InputShape), derive(Hash, PartialOrd, Ord))]
 pub enum InputState {
     Button(f32),

@@ -63,7 +63,7 @@ impl ExclusiveRuntimeGuard<'_> {
                 let known = match key {
                     EntryKey::Component(path) => registry.has_save(path),
                     EntryKey::Memory(path) => save_paths.contains(&path),
-                    EntryKey::Scheduler => true,
+                    EntryKey::Scheduler | EntryKey::Input(_) => true,
                 };
 
                 if !known {

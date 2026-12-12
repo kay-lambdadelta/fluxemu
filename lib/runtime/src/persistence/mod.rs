@@ -41,6 +41,10 @@ pub enum SnapshotError {
     MissingComponent(ComponentPath),
     #[error("Archive has no entry for memory region {0}")]
     MissingMemory(ResourcePath),
+    #[error("Archive has no entry for input device {0}")]
+    MissingInput(ResourcePath),
+    #[error("Input device {0} does not match this machine")]
+    InputMismatch(ResourcePath),
     #[error("Archive has no scheduler entry")]
     MissingScheduler,
     #[error("Archive does not match the layout of this machine")]

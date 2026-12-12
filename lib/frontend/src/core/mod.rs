@@ -537,20 +537,13 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    /// Unpause the machine, releasing all of its inputs so nothing is held from before the pause
+    /// Unpause the machine, setting its inputs to what is held now so nothing is held from before the pause
     pub fn resume_machine(&mut self, session: SessionId) {
-        let Some(MachineContext {
-            machine,
-            controller,
-            ..
-        }) = self.machine_context(session)
-        else {
-            return;
-        };
+        self.apply_held_inputs(session);
 
-        release_all_inputs(machine);
-
-        controller.set_paused(false);
+        if let Some(controller) = self.controller(session) {
+            controller.set_paused(false);
+        }
     }
 
     fn slot_directory(&self, session: SessionId, kind: SlotKind) -> Option<PathBuf> {
@@ -734,7 +727,7 @@ impl<P: Platform> FrontendCore<P> {
             return false;
         };
 
-        snapshot::load_snapshot(
+        let loaded = snapshot::load_snapshot(
             &context.machine,
             &self.sessions[&session].audio_mixer,
             &source(&directory),
@@ -742,7 +735,13 @@ impl<P: Platform> FrontendCore<P> {
             self.environment.check_archive_hashes,
             &self.runtime,
         )
-        .is_some()
+        .is_some();
+
+        if loaded {
+            self.apply_held_inputs(session);
+        }
+
+        loaded
     }
 
     pub fn load_snapshot(&self, session: SessionId, slot: u16) {
@@ -873,22 +872,6 @@ impl<P: Platform> Drop for FrontendCore<P> {
     // Save on exit
     fn drop(&mut self) {
         self.save_environment();
-    }
-}
-
-pub(crate) fn release_all_inputs(machine: &Arc<Machine>) {
-    // Enter runtime
-    let runtime_guard = machine.enter_runtime();
-
-    // Unset ALL inputs
-    for (guest_input_device_path, guest_input_device) in runtime_guard.input_devices() {
-        let unset_inputs = guest_input_device
-            .metadata()
-            .inputs
-            .iter()
-            .map(|descriptor| (&*descriptor.serialized, descriptor.shape.neutral()));
-
-        runtime_guard.insert_inputs(guest_input_device_path, unset_inputs);
     }
 }
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ResourcePath, RuntimeHandle,
     graphics::{DisplayGeometry, Handle},
+    input::ErasedGuestInputDevice,
     machine::{ExclusiveRuntimeGuard, Machine},
     persistence::{
         ArchiveKind, SnapshotError,
@@ -105,6 +106,14 @@ impl ExclusiveRuntimeGuard<'_> {
             })?;
         }
 
+        let timestamp = machine.scheduler.safe_advance_timestamp();
+
+        for (path, input_device) in sorted_input_devices(machine) {
+            writer.entry(EntryKey::Input(path.clone()), |output| {
+                input_device.store_state(timestamp, output)
+            })?;
+        }
+
         writer.finish();
 
         Ok(())
@@ -192,7 +201,9 @@ impl ExclusiveRuntimeGuard<'_> {
         let component_paths = registry.sorted_paths();
         let memory_paths = memory.sorted_paths();
 
-        if reader.entry_count() != 1 + component_paths.len() + memory_paths.len() {
+        if reader.entry_count()
+            != 1 + component_paths.len() + memory_paths.len() + machine.input_devices.len()
+        {
             return Err(SnapshotError::LayoutMismatch);
         }
 
@@ -262,8 +273,12 @@ impl ExclusiveRuntimeGuard<'_> {
 
         restore_memory_maps(runtime);
 
-        for input_device in machine.input_devices.values() {
-            input_device.collapse();
+        for (path, input_device) in sorted_input_devices(machine) {
+            let state = reader
+                .entry(&EntryKey::Input(path.clone()))
+                .ok_or_else(|| SnapshotError::MissingInput(path.clone()))?;
+
+            input_device.load_state(state)?;
         }
 
         for path in component_paths {
@@ -276,6 +291,15 @@ impl ExclusiveRuntimeGuard<'_> {
 
         Ok(())
     }
+}
+
+fn sorted_input_devices(machine: &Machine) -> Vec<(&ResourcePath, &dyn ErasedGuestInputDevice)> {
+    machine
+        .input_devices
+        .iter()
+        .map(|(path, input_device)| (path, &**input_device))
+        .sorted_by_key(|(path, _)| *path)
+        .collect()
 }
 
 fn restore_memory_maps(runtime: &RuntimeHandle) {

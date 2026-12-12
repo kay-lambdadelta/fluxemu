@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 use fluxemu_environment::input::InputMapping;
 use fluxemu_input::{
@@ -25,6 +25,7 @@ pub(super) struct HostInputDeviceState {
     pub name: Cow<'static, str>,
     pub kind: HostInputDeviceKind,
     pub gui_relevant_input_state: IndexMap<InputId, InputState>,
+    pub blocked_inputs: HashSet<InputId>,
 }
 
 impl<P: Platform> FrontendCore<P> {
@@ -174,6 +175,12 @@ impl<P: Platform> FrontendCore<P> {
             }
         }
 
+        if state == state.shape().neutral() {
+            host_input_device_state.blocked_inputs.remove(&input_id);
+        } else if was_relevant_for_hotkeys || !machine_has_focus {
+            host_input_device_state.blocked_inputs.insert(input_id);
+        }
+
         let mut routing = InputRouting::Handled;
 
         // Ignore if that key participated in a hotkey(s)
@@ -219,8 +226,6 @@ impl<P: Platform> FrontendCore<P> {
                                     .collect()
                             });
 
-                        let host_input_state = &host_input_device_state.gui_relevant_input_state;
-
                         let mut affected_inputs: Vec<_> = Vec::new();
 
                         for (host_input, guest_input) in guest_input_device_specific_mappings.iter()
@@ -245,8 +250,10 @@ impl<P: Platform> FrontendCore<P> {
                             .map(|affected| {
                                 let value = combine_bound_inputs(
                                     &**guest_input_device,
-                                    guest_input_device_specific_mappings,
-                                    host_input_state,
+                                    [(
+                                        &*host_input_device_state,
+                                        &*guest_input_device_specific_mappings,
+                                    )],
                                     &affected,
                                 );
 
@@ -268,6 +275,78 @@ impl<P: Platform> FrontendCore<P> {
         }
 
         routing
+    }
+
+    pub(super) fn apply_held_inputs(&self, session: SessionId) {
+        let Some(Session {
+            machine_context: Some(MachineContext { machine, .. }),
+            controlling_input_devices,
+            ..
+        }) = self.sessions.get(&session)
+        else {
+            return;
+        };
+
+        let program = machine
+            .program_specification()
+            .map(|specification| &specification.id);
+        let runtime_guard = machine.enter_runtime();
+
+        for (guest_input_device_path, guest_input_device) in runtime_guard.input_devices() {
+            let bindings: Vec<_> = controlling_input_devices
+                .iter()
+                .filter(|(_, guest_input_device_paths)| {
+                    guest_input_device_paths.contains(guest_input_device_path)
+                })
+                .filter_map(|(host_input_device, _)| {
+                    let host_input_device_state = self.host_input_devices.get(host_input_device)?;
+                    let mappings = program
+                        .and_then(|program| {
+                            self.environment
+                                .gamepads
+                                .get(&host_input_device.device)?
+                                .program_specific_mappings
+                                .get(program)?
+                                .get(guest_input_device_path)
+                        })
+                        .map_or_else(
+                            || {
+                                Cow::Owned(
+                                    guest_input_device
+                                        .metadata()
+                                        .default_mappings
+                                        .iter()
+                                        .map(|(from, to)| (*from, to.clone()))
+                                        .collect(),
+                                )
+                            },
+                            Cow::Borrowed,
+                        );
+
+                    Some((host_input_device_state, mappings))
+                })
+                .collect();
+
+            let held_inputs: Vec<_> = guest_input_device
+                .metadata()
+                .inputs
+                .iter()
+                .filter_map(|descriptor| {
+                    let target = guest_input_device.resolve(&descriptor.serialized)?;
+                    let value = combine_bound_inputs(
+                        &**guest_input_device,
+                        bindings.iter().map(|(host_input_device_state, mappings)| {
+                            (*host_input_device_state, &**mappings)
+                        }),
+                        &target,
+                    );
+
+                    Some((&*descriptor.serialized, value))
+                })
+                .collect();
+
+            runtime_guard.insert_inputs(guest_input_device_path, held_inputs);
+        }
     }
 
     pub fn register_gamepad(
@@ -305,6 +384,7 @@ impl<P: Platform> FrontendCore<P> {
                 kind,
                 rely_on_frontend_input_handling,
                 gui_relevant_input_state: IndexMap::default(),
+                blocked_inputs: HashSet::default(),
             },
         );
     }
@@ -399,15 +479,53 @@ fn is_combination_held<'a>(
         .all(|member| host_part_value(state, *member).is_some_and(|value| value.is_held()))
 }
 
-fn combine_bound_inputs(
+fn unblocked_part_value(
+    host_input_device_state: &HostInputDeviceState,
+    input: InputId,
+) -> Option<InputState> {
+    if host_input_device_state
+        .blocked_inputs
+        .contains(&input.split().0)
+    {
+        return input.shape().neutral().part(input.split().1);
+    }
+
+    host_part_value(&host_input_device_state.gui_relevant_input_state, input)
+}
+
+fn combine_bound_inputs<'a>(
     guest_input_device: &dyn ErasedGuestInputDevice,
-    mappings: &InputMapping,
-    host_input_state: &IndexMap<InputId, InputState>,
+    bindings: impl IntoIterator<Item = (&'a HostInputDeviceState, &'a InputMapping)>,
     target: &ResolvedGuestInput,
 ) -> InputState {
     let mut button = 0.0f32;
     let mut direction = Vector2::zeros();
 
+    for (host_input_device_state, mappings) in bindings {
+        combine_host_bindings(
+            guest_input_device,
+            host_input_device_state,
+            mappings,
+            target,
+            &mut button,
+            &mut direction,
+        );
+    }
+
+    match target.shape {
+        InputShape::Button => InputState::button(button),
+        InputShape::Direction => InputState::direction(direction),
+    }
+}
+
+fn combine_host_bindings(
+    guest_input_device: &dyn ErasedGuestInputDevice,
+    host_input_device_state: &HostInputDeviceState,
+    mappings: &InputMapping,
+    target: &ResolvedGuestInput,
+    button: &mut f32,
+    direction: &mut Vector2<f32>,
+) {
     for (host_input, guest_input) in mappings {
         let Some(resolved) = guest_input_device.resolve(guest_input) else {
             continue;
@@ -417,15 +535,15 @@ fn combine_bound_inputs(
             continue;
         }
 
-        let Some(host_value) = host_part_value(host_input_state, *host_input) else {
+        let Some(host_value) = unblocked_part_value(host_input_device_state, *host_input) else {
             continue;
         };
 
         match (target.shape, resolved.part.unit_vector(), host_value) {
-            (InputShape::Button, _, InputState::Button(value)) => button = button.max(value),
-            (InputShape::Direction, None, InputState::Direction(value)) => direction += value,
+            (InputShape::Button, _, InputState::Button(value)) => *button = button.max(value),
+            (InputShape::Direction, None, InputState::Direction(value)) => *direction += value,
             (InputShape::Direction, Some(cardinal), InputState::Button(value)) => {
-                direction += cardinal * value
+                *direction += cardinal * value
             }
             _ => tracing::warn!(
                 "Binding {:?} to {} has mismatched shapes",
@@ -433,10 +551,5 @@ fn combine_bound_inputs(
                 guest_input
             ),
         }
-    }
-
-    match target.shape {
-        InputShape::Button => InputState::button(button),
-        InputShape::Direction => InputState::direction(direction),
     }
 }

@@ -7,7 +7,7 @@ use rustc_hash::FxBuildHasher;
 use serde::{Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-use crate::{DispatchGuard, path::ResourcePath, scheduler::Period};
+use crate::{DispatchGuard, path::ResourcePath, persistence::SnapshotError, scheduler::Period};
 
 #[cfg(test)]
 mod tests;
@@ -55,12 +55,6 @@ impl InputTimeline {
             .map_or(self.settled, |(_, state)| *state)
     }
 
-    fn latest(&self) -> InputState {
-        self.changes
-            .last()
-            .map_or(self.settled, |(_, state)| *state)
-    }
-
     fn settle(&mut self, settled_until: Period) {
         let settled_count = self
             .changes
@@ -82,8 +76,8 @@ impl InputTimeline {
         }
     }
 
-    fn collapse(&mut self) {
-        self.settled = self.latest();
+    fn reset(&mut self, state: InputState) {
+        self.settled = state;
         self.changes.clear();
     }
 }
@@ -126,7 +120,8 @@ pub trait ErasedGuestInputDevice: Debug + Send + Sync {
         settled_until: Period,
     ) -> bool;
 
-    fn collapse(&self);
+    fn store_state(&self, timestamp: Period, output: &mut Vec<u8>) -> Result<(), SnapshotError>;
+    fn load_state(&self, bytes: &[u8]) -> Result<(), SnapshotError>;
 }
 
 /// Input state for a components registered input device
@@ -208,6 +203,26 @@ impl<T: GuestInput> GuestInputDevice<T> {
     }
 }
 
+impl<T: GuestInput> GuestInputDevice<T> {
+    fn decode_states(&self, bytes: &[u8]) -> Result<Vec<(T, InputState)>, SnapshotError> {
+        let states: Vec<(T, InputState)> = rmp_serde::from_slice(bytes)?;
+
+        let matches_device = states.len() == self.timelines.len()
+            && states.iter().all(|(input, state)| {
+                input.split().1 == DirectionPart::All
+                    && input.shape() == state.shape()
+                    && self.timelines.contains_sync(input)
+            })
+            && T::all().all(|input| states.iter().any(|(stored, _)| *stored == input));
+
+        if !matches_device {
+            return Err(SnapshotError::InputMismatch(self.metadata.path.clone()));
+        }
+
+        Ok(states)
+    }
+}
+
 impl<T: GuestInput> ErasedGuestInputDevice for GuestInputDevice<T> {
     fn metadata(&self) -> &GuestInputDeviceMetadata {
         &self.metadata
@@ -246,11 +261,29 @@ impl<T: GuestInput> ErasedGuestInputDevice for GuestInputDevice<T> {
             .is_some()
     }
 
-    fn collapse(&self) {
-        self.timelines.retain_sync(|_, timeline| {
-            timeline.collapse();
+    fn store_state(&self, timestamp: Period, output: &mut Vec<u8>) -> Result<(), SnapshotError> {
+        let states: Vec<_> = T::all()
+            .map(|input| {
+                let state = self
+                    .timelines
+                    .read_sync(&input, |_, timeline| timeline.at(timestamp))
+                    .unwrap();
 
-            true
-        });
+                (input, state)
+            })
+            .collect();
+
+        rmp_serde::encode::write(output, &states)?;
+
+        Ok(())
+    }
+
+    fn load_state(&self, bytes: &[u8]) -> Result<(), SnapshotError> {
+        for (input, state) in self.decode_states(bytes)? {
+            self.timelines
+                .update_sync(&input, |_, timeline| timeline.reset(state));
+        }
+
+        Ok(())
     }
 }

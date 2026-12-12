@@ -30,6 +30,7 @@ pub(crate) enum EntryKey {
     Scheduler,
     Component(ComponentPath),
     Memory(ResourcePath),
+    Input(ResourcePath),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
