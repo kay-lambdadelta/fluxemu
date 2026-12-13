@@ -103,7 +103,7 @@ impl<P: Platform> Widget for FileBrowser<'_, P> {
 
         ui.horizontal_top(|ui| {
             #[cfg(feature = "external-file-dialog")]
-            {
+            if P::EXTERNAL_FILE_DIALOGS_SUPPORTED {
                 let clicked = ui
                     .button(icon::FOLDER_OPEN)
                     .on_hover_text(t!("browser.open_native_file_dialog"))
