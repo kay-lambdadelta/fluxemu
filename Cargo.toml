@@ -48,17 +48,17 @@ futures = "0.3"
 gilrs = "0.11"
 heapless = { version = "0.9", features = ["serde"] }
 image = { version = "0.25", default-features = false }
-indexmap = { version = "2.14", features = ["serde"] }
+indexmap = { version = "2.15", features = ["serde"] }
 input = {
   version = "0.10",
   features = ["log"],
 }
-itertools = "0.15"
+itertools = "0.16"
 jiff = "1.1"
 keyboard-types = { version = "0.8", default-features = false, features = ["serde"] }
 libc = "0.2"
 libseat = "0.2"
-lucide-icons = "1.90"
+lucide-icons = "1.91"
 md-5 = "0.11"
 memmap2 = "0.9"
 multiversion = "0.9"
