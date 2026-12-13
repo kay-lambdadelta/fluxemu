@@ -15,7 +15,7 @@ pub use section::{
     InMemoryState, PersistentComponentState, Section, capture_in_memory_clone,
     restore_in_memory_take,
 };
-pub(crate) use snapshot::{ComponentRecord, TaskTiming};
+pub(crate) use snapshot::{ComponentRecord, TaskRecord, TaskTiming};
 
 #[derive(Debug, Error)]
 pub enum SnapshotError {

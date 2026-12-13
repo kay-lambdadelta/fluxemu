@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, binary_heap::PeekMut},
+    collections::{BinaryHeap, HashMap, binary_heap::PeekMut},
     sync::{
         Mutex,
         atomic::{AtomicU32, Ordering},
@@ -256,19 +256,14 @@ impl Queue {
                     }
                 };
 
-                Ok(QueueItemSnapshot {
-                    deadline,
-                    sequence,
-                    target,
-                })
+                Ok(((deadline, sequence), QueueItemSnapshot { deadline, target }))
             })
             .collect::<Result<Vec<_>, SnapshotError>>()?;
 
-        items.sort_unstable_by_key(|item| (item.deadline, item.sequence));
+        items.sort_unstable_by_key(|(key, _)| *key);
 
         Ok(QueueSnapshot {
-            next_sequence: state.next_sequence,
-            items,
+            items: items.into_iter().map(|(_, item)| item).collect(),
         })
     }
 
@@ -296,22 +291,23 @@ enum QueueTargetSnapshot {
 #[derive(Debug, Serialize, Deserialize)]
 struct QueueItemSnapshot {
     deadline: Period,
-    sequence: u64,
     target: QueueTargetSnapshot,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct QueueSnapshot {
-    next_sequence: u64,
     items: Vec<QueueItemSnapshot>,
 }
 
 impl QueueSnapshot {
     pub fn decode(self, registry: &ComponentRegistry<'_>) -> Result<DecodedQueue, SnapshotError> {
+        let next_sequence = self.items.len() as u64;
+
         let heap = self
             .items
             .into_iter()
-            .map(|item| {
+            .zip(0..)
+            .map(|(item, sequence)| {
                 let type_ = match item.target {
                     QueueTargetSnapshot::Event { path, mode, data } => {
                         let codec = registry
@@ -328,7 +324,7 @@ impl QueueSnapshot {
                 };
 
                 Ok(QueueItem {
-                    key: Reverse((item.deadline, item.sequence)),
+                    key: Reverse((item.deadline, sequence)),
                     type_,
                 })
             })
@@ -336,13 +332,29 @@ impl QueueSnapshot {
 
         Ok(DecodedQueue(QueueState {
             heap,
-            next_sequence: self.next_sequence,
+            next_sequence,
         }))
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct DecodedQueue(QueueState);
+
+impl DecodedQueue {
+    pub fn latest_task_deadlines(&self) -> HashMap<ResourcePath, Period> {
+        let mut deadlines: HashMap<ResourcePath, Period> = HashMap::new();
+
+        for item in &self.0.heap {
+            if let Type::AlwaysModeTask { path } = &item.type_ {
+                let Reverse((deadline, _)) = item.key;
+                let latest = deadlines.entry(path.clone()).or_insert(deadline);
+                *latest = (*latest).max(deadline);
+            }
+        }
+
+        deadlines
+    }
+}
 
 #[derive(Debug)]
 struct QueueItem {

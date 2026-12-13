@@ -17,7 +17,7 @@ use crate::{
         registry::handle::{ComponentSlot, MutableData},
     },
     path::{ComponentPath, ResourcePath},
-    persistence::{ComponentCodec, ComponentRecord, SnapshotError, TaskTiming},
+    persistence::{ComponentCodec, ComponentRecord, SnapshotError, TaskRecord},
     scheduler::{Context, Period, acts_before, earliest_acting_stop_time, task::Mode},
 };
 
@@ -748,10 +748,9 @@ impl<'a> ComponentRegistry<'a> {
             .map(|(name, entry)| {
                 (
                     name.as_ref(),
-                    TaskTiming {
+                    TaskRecord {
                         current_timestamp: entry.current_timestamp,
                         required_next_allocation: entry.required_next_allocation,
-                        last_requeued_deadline: entry.last_requeued_deadline,
                     },
                 )
             })
@@ -788,7 +787,7 @@ impl<'a> ComponentRegistry<'a> {
         let (id, codec) = self.lookup(path)?;
         let data = self.take_component_data(id);
 
-        let tasks: [(&str, TaskTiming); 0] = [];
+        let tasks: [(&str, TaskRecord); 0] = [];
         rmp_serde::encode::write(output, &(codec.save_version, tasks))?;
 
         (codec.store_save)(data.component.as_ref(), output)
@@ -863,11 +862,27 @@ impl<'a> ComponentRegistry<'a> {
 
             entry.current_timestamp = timing.current_timestamp;
             entry.required_next_allocation = timing.required_next_allocation;
-            entry.last_requeued_deadline = timing.last_requeued_deadline;
             entry.hazard_until = None;
         }
 
         Ok(())
+    }
+
+    pub(crate) fn restore_requeued_deadlines(&self, deadlines: &HashMap<ResourcePath, Period>) {
+        for path in self.sorted_paths() {
+            let Some(id) = self.id_for_path(path) else {
+                continue;
+            };
+
+            let mut data = self.take_component_data(id);
+
+            for (name, entry) in &mut data.tasks {
+                let task_path = path.clone().into_resource(name.clone()).unwrap();
+
+                entry.last_requeued_deadline =
+                    deadlines.get(&task_path).copied().unwrap_or(Period::ZERO);
+            }
+        }
     }
 
     fn lookup(

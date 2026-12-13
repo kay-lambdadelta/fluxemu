@@ -19,17 +19,23 @@ use crate::{
     },
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TaskTiming {
     pub current_timestamp: Period,
     pub required_next_allocation: Period,
     pub last_requeued_deadline: Period,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TaskRecord {
+    pub current_timestamp: Period,
+    pub required_next_allocation: Period,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct ComponentRecord {
     pub section_version: u32,
-    pub tasks: Vec<(String, TaskTiming)>,
+    pub tasks: Vec<(String, TaskRecord)>,
 }
 
 impl ComponentRecord {
@@ -78,12 +84,18 @@ impl ExclusiveRuntimeGuard<'_> {
         let registry = runtime.component_registry();
         let memory = runtime.memory_registry();
 
+        let timestamp = machine.scheduler.safe_advance_timestamp();
+
+        for path in registry.sorted_paths() {
+            registry.interact_dyn(path, timestamp, |_| {});
+        }
+
         let mut writer =
             ArchiveWriter::new(output, ArchiveKind::Snapshot, &machine_identity(machine))?;
 
         writer.entry(EntryKey::Scheduler, |output| {
             let record = SchedulerRecord {
-                safe_advance_timestamp: machine.scheduler.safe_advance_timestamp(),
+                safe_advance_timestamp: timestamp,
                 queue: machine.scheduler.queue.capture(&registry)?,
             };
 
@@ -105,8 +117,6 @@ impl ExclusiveRuntimeGuard<'_> {
                 Ok(())
             })?;
         }
-
-        let timestamp = machine.scheduler.safe_advance_timestamp();
 
         for (path, input_device) in sorted_input_devices(machine) {
             writer.entry(EntryKey::Input(path.clone()), |output| {
@@ -287,6 +297,7 @@ impl ExclusiveRuntimeGuard<'_> {
                 .unwrap();
         }
 
+        registry.restore_requeued_deadlines(&queue.latest_task_deadlines());
         machine.scheduler.queue.restore(queue);
 
         Ok(())
