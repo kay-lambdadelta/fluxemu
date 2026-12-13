@@ -135,6 +135,11 @@ pub(crate) fn acts_before(current_timestamp: Period, period: Period, stop_time: 
 }
 
 #[inline]
+pub(crate) fn earliest_acting_stop_time(current_timestamp: Period, period: Period) -> Period {
+    current_timestamp + period / 2 + Period::DELTA
+}
+
+#[inline]
 fn quanta_acting_before(current_timestamp: Period, period: Period, stop_time: Period) -> u32 {
     let half_period = period / 2;
     let delta = stop_time.saturating_sub(current_timestamp);

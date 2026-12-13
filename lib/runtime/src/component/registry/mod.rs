@@ -18,7 +18,7 @@ use crate::{
     },
     path::{ComponentPath, ResourcePath},
     persistence::{ComponentCodec, ComponentRecord, SnapshotError, TaskTiming},
-    scheduler::{Context, Period, acts_before, task::Mode},
+    scheduler::{Context, Period, acts_before, earliest_acting_stop_time, task::Mode},
 };
 
 mod handle;
@@ -282,7 +282,8 @@ impl<'a> ComponentRegistry<'a> {
         if let Some(entry) = data.tasks.get_mut(path.name())
             && entry.last_requeued_deadline <= consumed_deadline
         {
-            let next_deadline = entry.current_timestamp + entry.required_next_allocation;
+            let next_deadline =
+                earliest_acting_stop_time(entry.current_timestamp, entry.required_next_allocation);
 
             self.runtime
                 .machine()
@@ -554,8 +555,10 @@ impl<'a> ComponentRegistry<'a> {
 
                     // If it's an Always task, requeue it
                     if entry.mode == Mode::Always {
-                        let next_deadline =
-                            entry.current_timestamp + entry.required_next_allocation;
+                        let next_deadline = earliest_acting_stop_time(
+                            entry.current_timestamp,
+                            entry.required_next_allocation,
+                        );
 
                         if next_deadline > target_timestamp
                             && entry.last_requeued_deadline != next_deadline
