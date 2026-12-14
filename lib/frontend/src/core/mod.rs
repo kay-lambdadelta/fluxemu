@@ -12,6 +12,7 @@ use fluxemu_graphics::{
     shader::ShaderSource,
     texture::{Dynamic, Nearest, OwnedTexture},
 };
+use fluxemu_identity::{Avatar, PlayerName, Profile, ProfileError};
 use fluxemu_input::host::HostInputDeviceInstanceId;
 use fluxemu_platform::MaybeSend;
 use fluxemu_program::{
@@ -101,6 +102,7 @@ pub struct FrontendCore<P: Platform> {
     #[cfg(feature = "shader-support")]
     shader_scan: Option<JoinHandle<ShaderScan>>,
     environment: Environment,
+    avatar: Option<Avatar>,
 }
 
 impl<P: Platform> FrontendCore<P> {
@@ -143,12 +145,41 @@ impl<P: Platform> FrontendCore<P> {
             #[cfg(feature = "shader-support")]
             shader_scan: None,
             environment,
+            avatar: P::load_avatar().unwrap_or_else(|error| {
+                tracing::error!("Could not load the profile picture: {}", error);
+
+                None
+            }),
         };
 
         core.start_shader_scan();
         core.refresh_library();
 
         core
+    }
+
+    pub fn profile(&self) -> Profile {
+        Profile {
+            name: PlayerName::new(&self.environment.profile.name).unwrap_or_default(),
+            avatar: self.avatar.clone(),
+        }
+    }
+
+    pub fn set_profile_name(&mut self, name: impl AsRef<str>) -> Result<(), ProfileError> {
+        let name = PlayerName::new(name)?;
+        self.environment.profile.name = name.into_string();
+
+        Ok(())
+    }
+
+    pub fn set_avatar(
+        &mut self,
+        avatar: Option<Avatar>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        P::save_avatar(avatar.as_ref())?;
+        self.avatar = avatar;
+
+        Ok(())
     }
 
     pub fn create_session(&mut self, initial_program: Option<Vec<RomId>>) -> SessionId {

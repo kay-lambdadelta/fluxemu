@@ -1,4 +1,5 @@
 use fluxemu_environment::Environment;
+use fluxemu_identity::Avatar;
 
 use crate::{audio::AudioRuntime, graphics::GraphicsRuntime};
 
@@ -15,4 +16,12 @@ pub trait Platform: fluxemu_platform::Platform + Sized + 'static {
     fn save_environment(
         environment: &Environment,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    fn load_avatar() -> Result<Option<Avatar>, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(None)
+    }
+    fn save_avatar(
+        _avatar: Option<&Avatar>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        Ok(())
+    }
 }

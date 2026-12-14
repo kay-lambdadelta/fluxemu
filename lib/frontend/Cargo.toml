@@ -12,6 +12,7 @@ fluxemu-audio = { workspace = true }
 fluxemu-database = { workspace = true }
 fluxemu-environment = { workspace = true }
 fluxemu-graphics = { workspace = true }
+fluxemu-identity = { workspace = true }
 fluxemu-input = { workspace = true }
 fluxemu-math = { workspace = true }
 fluxemu-platform = { workspace = true }
@@ -19,7 +20,7 @@ fluxemu-program = { workspace = true }
 fluxemu-runtime = { workspace = true }
 fluxemu-system = { workspace = true }
 futures = { workspace = true }
-image = { workspace = true, features = ["webp"] }
+image = { workspace = true, features = ["jpeg", "png", "webp"] }
 indexmap = { workspace = true }
 naga = {
   workspace = true,
@@ -43,7 +44,7 @@ rustc-hash = { workspace = true }
 scc = { workspace = true, optional = true }
 serde = { workspace = true }
 strum = { workspace = true }
-thiserror = { workspace = true, optional = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 toml = { workspace = true }
 tracing = { workspace = true }
@@ -51,7 +52,7 @@ tracing-subscriber = { workspace = true }
 
 [features]
 filesystem = ["fluxemu-program/filesystem"]
-shader-support = ["dep:naga", "dep:scc", "dep:thiserror"]
+shader-support = ["dep:naga", "dep:scc"]
 
 [lints]
 workspace = true

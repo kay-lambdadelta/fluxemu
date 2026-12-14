@@ -14,6 +14,7 @@ fluxemu-database = { workspace = true }
 fluxemu-environment = { workspace = true }
 fluxemu-frontend = { workspace = true, features = ["filesystem"] }
 fluxemu-graphics = { workspace = true }
+fluxemu-identity = { workspace = true }
 fluxemu-input = { workspace = true }
 fluxemu-locale = { workspace = true }
 fluxemu-math = { workspace = true }

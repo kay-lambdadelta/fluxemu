@@ -2104,6 +2104,7 @@ dependencies = [
  "fluxemu-database",
  "fluxemu-environment",
  "fluxemu-graphics",
+ "fluxemu-identity",
  "fluxemu-input",
  "fluxemu-math",
  "fluxemu-platform",
@@ -2393,6 +2394,7 @@ dependencies = [
  "fluxemu-frontend-egui",
  "fluxemu-frontend-ratatui",
  "fluxemu-graphics",
+ "fluxemu-identity",
  "fluxemu-input",
  "fluxemu-math",
  "fluxemu-paths",
@@ -2441,6 +2443,7 @@ dependencies = [
  "fluxemu-frontend-egui",
  "fluxemu-frontend-ratatui",
  "fluxemu-graphics",
+ "fluxemu-identity",
  "fluxemu-input",
  "fluxemu-math",
  "fluxemu-paths",
@@ -2475,6 +2478,7 @@ dependencies = [
  "fluxemu-environment",
  "fluxemu-frontend",
  "fluxemu-graphics",
+ "fluxemu-identity",
  "fluxemu-input",
  "fluxemu-locale",
  "fluxemu-math",
@@ -3537,6 +3541,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@ use std::{fmt::Debug, marker::PhantomData};
 
 use fluxemu_environment::Environment;
 use fluxemu_frontend::graphics::GraphicsRuntime;
+use fluxemu_identity::Avatar;
 
 use crate::runtime::AudioRuntime;
 
@@ -38,5 +39,15 @@ impl<R: GraphicsRuntime> fluxemu_frontend::Platform for Platform<R> {
         environment: &Environment,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         fluxemu_paths::save_environment(environment)
+    }
+
+    fn load_avatar() -> Result<Option<Avatar>, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(fluxemu_paths::load_avatar()?)
+    }
+
+    fn save_avatar(
+        avatar: Option<&Avatar>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        Ok(fluxemu_paths::save_avatar(avatar)?)
     }
 }
