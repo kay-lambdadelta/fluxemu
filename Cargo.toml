@@ -27,9 +27,10 @@ bytemuck = { version = "1.25", features = ["derive"] }
 bytes = "1.12"
 clap = { version = "4.6", features = ["derive"] }
 clatter = {
-  version = "2.3",
+  git = "https://github.com/jmlepisto/clatter",
+  rev = "9a8d15c4f80d5911ca0403aa22e0de99ea59df08",
   default-features = false,
-  features = ["alloc", "getrandom", "std", "use-chacha20poly1305", "use-rust-crypto-ml-kem"]
+  features = ["std", "use-chacha20poly1305", "use-rust-crypto-ml-kem"]
 }
 confique = "0.5"
 cpal = "0.18"
@@ -67,7 +68,7 @@ lucide-icons = "1.91"
 md-5 = "0.11"
 memmap2 = "0.9"
 ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
-ml-kem = { version = "0.2", features = ["deterministic", "zeroize"] }
+ml-kem = { version = "0.3", features = ["zeroize"] }
 multiversion = "0.9"
 naga = "30.0"
 nalgebra = {

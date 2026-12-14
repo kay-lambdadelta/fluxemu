@@ -3,8 +3,8 @@ use ml_dsa::{
     EncodedSignature, EncodedVerifyingKey, Keypair, MlDsa87, Signature, Signer, SigningKey,
     Verifier, VerifyingKey,
 };
-use ml_kem::{B32, EncodedSizeUser, KemCore, MlKem1024};
-use zeroize::{Zeroize, Zeroizing};
+use ml_kem::{DecapsulationKey1024, KeyExport};
+use zeroize::Zeroizing;
 
 use crate::{player_id::PlayerId, seed::Seed};
 
@@ -25,20 +25,13 @@ impl Identity {
     pub fn from_seed(seed: &Seed) -> Self {
         let mut xof = blake3::Hasher::new().update(&seed.0).finalize_xof();
 
-        let mut kem_d = B32::default();
-        let mut kem_z = B32::default();
+        let mut kem_seed = Zeroizing::new(ml_kem::Seed::default());
         let mut signing_seed = Zeroizing::new(ml_dsa::Seed::default());
-        xof.fill(kem_d.as_mut_slice());
-        xof.fill(kem_z.as_mut_slice());
+        xof.fill(kem_seed.as_mut_slice());
         xof.fill(signing_seed.as_mut_slice());
 
-        let (decapsulation_key, encapsulation_key) =
-            MlKem1024::generate_deterministic(&kem_d, &kem_z);
-        kem_d.as_mut_slice().zeroize();
-        kem_z.as_mut_slice().zeroize();
-
-        let kem_public_key = encapsulation_key.as_bytes();
-        let mut kem_secret_key = decapsulation_key.as_bytes();
+        let decapsulation_key = DecapsulationKey1024::from_seed(*kem_seed);
+        let kem_public_key = decapsulation_key.encapsulation_key().to_bytes();
 
         let signing_key = SigningKey::<MlDsa87>::from_seed(&signing_seed);
         let signing_public_key: Box<[u8; SIGNING_PUBLIC_KEY_LENGTH]> = signing_key
@@ -51,9 +44,8 @@ impl Identity {
 
         let kem = KeyPair {
             public: ByteArray::from_slice(kem_public_key.as_slice()),
-            secret: ByteArray::from_slice(kem_secret_key.as_slice()),
+            secret: ByteArray::from_slice(kem_seed.as_slice()),
         };
-        kem_secret_key.as_mut_slice().zeroize();
 
         Self {
             id: PlayerId::from_public_keys(
