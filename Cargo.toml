@@ -36,11 +36,11 @@ data-encoding = "2.11"
 dirs = "7.0"
 drm = "0.15"
 dyn-clone = "1.0"
-egui = { version = "0.37", default-features = false }
-egui_virtual_list = "0.13"
-egui-wgpu = "0.37"
-egui-winit = "0.37"
-epaint = { version = "0.37", default-features = false }
+egui = { version = "0.38", default-features = false }
+egui_virtual_list = "0.14"
+egui-wgpu = "0.38"
+egui-winit = "0.38"
+epaint = { version = "0.38", default-features = false }
 evdev = "0.13"
 fixed = { version = "1.31", features = ["num-traits", "serde"] }
 fontique = "0.14"

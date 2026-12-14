@@ -4,6 +4,7 @@ use egui::{Context, PaintCallback, epaint::ClippedShape};
 use fluxemu_math::rectangle::Rectangle;
 use itertools::Itertools;
 use nalgebra::Point2;
+use palette::{WithAlpha, named::BLACK};
 
 use crate::{
     callback::Callback,
@@ -89,6 +90,13 @@ pub fn reduce_geometry<P: 'static, I: Intermediate>(
                     primitives: vec![Primitive::Callback(callback)],
                 }
             }
+            egui::epaint::Primitive::Clear(rect) => Group {
+                rect: scaled_rectangle(clipped_primitive.clip_rect, pixels_per_point),
+                primitives: vec![Primitive::SolidQuad(SolidQuad {
+                    rectangle: scaled_rectangle(rect, pixels_per_point),
+                    color: BLACK.with_alpha(0).into_format(),
+                })],
+            },
         };
 
         let is_mergeable = |group: &Group<P, I>| {

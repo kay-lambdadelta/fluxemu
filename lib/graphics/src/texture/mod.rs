@@ -641,7 +641,7 @@ impl<'a, T> RefTexture<'a, T> {
         let top = Texture {
             storage: top_storage,
             layout: Dynamic {
-                storage_size,
+                storage_size: Vector2::new(storage_size.x, global_split_row),
                 view: Rectangle::from_min_and_max(
                     view.min,
                     Point2::new(view.max.x, global_split_row),
@@ -652,7 +652,7 @@ impl<'a, T> RefTexture<'a, T> {
         let bottom = Texture {
             storage: bottom_storage,
             layout: Dynamic {
-                storage_size,
+                storage_size: Vector2::new(storage_size.x, storage_size.y - global_split_row),
                 view: Rectangle::from_min_and_max(
                     Point2::new(view.min.x, 0),
                     Point2::new(view.max.x, view.max.y - global_split_row),
@@ -698,7 +698,7 @@ impl<'a, T> RefMutTexture<'a, T> {
         let top = Texture {
             storage: top_storage,
             layout: Dynamic {
-                storage_size,
+                storage_size: Vector2::new(storage_size.x, global_split_row),
                 view: Rectangle::from_min_and_max(
                     view.min,
                     Point2::new(view.max.x, global_split_row),
@@ -709,7 +709,7 @@ impl<'a, T> RefMutTexture<'a, T> {
         let bottom = Texture {
             storage: bottom_storage,
             layout: Dynamic {
-                storage_size,
+                storage_size: Vector2::new(storage_size.x, storage_size.y - global_split_row),
                 view: Rectangle::from_min_and_max(
                     Point2::new(view.min.x, 0),
                     Point2::new(view.max.x, view.max.y - global_split_row),

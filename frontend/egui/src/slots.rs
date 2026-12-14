@@ -162,10 +162,10 @@ impl<P: Platform> Frontend<P> {
     fn show_large_image(&mut self, ui: &mut Ui, info: &SlotInfo) {
         match self.thumbnail(ui, info) {
             Some(image) => {
-                let size = image.size();
+                let resolution = image.resolution();
                 let (rect, _) = allocate_fill_aspect(
                     ui,
-                    Vector2::new(size[0] as f32, size[1] as f32),
+                    Vector2::new(resolution[0] as f32, resolution[1] as f32),
                     ui.scope_id().with("slot_image"),
                     Sense::hover(),
                 );

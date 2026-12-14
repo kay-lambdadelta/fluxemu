@@ -141,7 +141,7 @@ impl<T: Intermediate> Renderer<T> {
             let alpha_only = self.config.alpha_only_font && texture_id == TextureId::default();
 
             let destination_texture = self.textures.entry(texture_id).or_insert_with(|| {
-                let [width, height] = image_delta.image.size();
+                let [width, height] = image_delta.image.resolution();
 
                 if alpha_only {
                     StoredTexture::Alpha(Texture::from_value(width, height, 0))
@@ -164,7 +164,7 @@ impl<T: Intermediate> Renderer<T> {
 
             let egui::ImageData::Color(image) = &image_delta.image;
             let source_texture_view =
-                Texture::from_storage(image.size[0], image.size[1], image.pixels.as_slice());
+                Texture::from_storage(image.width(), image.height(), image.pixels());
 
             let texture_update_offset = Vector2::from(image_delta.pos.unwrap_or([0, 0]));
             let x_range =
@@ -178,7 +178,7 @@ impl<T: Intermediate> Renderer<T> {
                     .map_from(source_texture_view, CopyMode::Nearest, premultiplied_color),
                 StoredTexture::Alpha(texture) => {
                     let colored_texel_count = image
-                        .pixels
+                        .pixels()
                         .iter()
                         .filter(|color| !is_premultiplied_white(**color))
                         .count();
