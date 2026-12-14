@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use fluxemu_graphics::texture::{CopyMode, CowTexture, OwnedTexture, RefTexture};
+use fluxemu_graphics::texture::{CowTexture, Nearest, OwnedTexture, RefTexture};
 
 const MAX_POOLED_BUFFERS: usize = 4;
 
@@ -48,7 +48,7 @@ impl<T: Clone> StagingPool<T> {
 
         match reused {
             Some(mut buffer) => {
-                buffer.copy_from(source, CopyMode::Nearest);
+                buffer.copy_from::<Nearest>(source);
 
                 buffer
             }

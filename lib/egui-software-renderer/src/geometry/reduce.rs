@@ -94,7 +94,7 @@ pub fn reduce_geometry<P: 'static, I: Intermediate>(
                 rect: scaled_rectangle(clipped_primitive.clip_rect, pixels_per_point),
                 primitives: vec![Primitive::SolidQuad(SolidQuad {
                     rectangle: scaled_rectangle(rect, pixels_per_point),
-                    color: BLACK.with_alpha(0).into_format(),
+                    color: BLACK.with_alpha(0).into_format().premultiply(),
                 })],
             },
         };
@@ -261,7 +261,7 @@ impl<T: Intermediate> SolidQuad<T> {
 
         Some(SolidQuad {
             rectangle: Rectangle::from_min_and_max(min, max),
-            color: potential_color.unpremultiply(),
+            color: potential_color,
         })
     }
 }

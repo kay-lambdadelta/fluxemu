@@ -1,9 +1,12 @@
 use std::{collections::HashMap, fmt::Debug, ops::RangeInclusive};
 
 use egui::{Color32, FullOutput, TextureId};
-use fluxemu_graphics::texture::{
-    AsViewTexture, AsViewTextureMut, CopyMode, Dynamic, OwnedTexture, RefMutTexture, StorageMut,
-    Texture,
+use fluxemu_graphics::{
+    AlphaMask, Pixel,
+    texture::{
+        AsViewTexture, AsViewTextureMut, Dynamic, Nearest, OwnedTexture, RefMutTexture, StorageMut,
+        Texture,
+    },
 };
 use fluxemu_math::{range::ContiguousRange, rectangle::Rectangle};
 use nalgebra::{Point2, Vector2};
@@ -18,7 +21,6 @@ use crate::{
         fill::{fill_quad, fill_triangle},
         reduce::reduce_geometry,
     },
-    intermediate::Channel,
 };
 
 pub mod callback;
@@ -26,7 +28,7 @@ mod geometry;
 mod intermediate;
 mod powerof2;
 
-pub use intermediate::Intermediate;
+pub use intermediate::{Channel, Intermediate};
 
 // NOTE: https://github.com/emilk/egui/pull/2071
 //
@@ -94,7 +96,7 @@ impl<T: Intermediate> Renderer<T> {
 
     /// Render to a surface
     #[inline]
-    pub fn render<'a, P: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static>(
+    pub fn render<'a, P: Pixel<Channel<T>, Sample = PreAlpha<Srgb<Channel<T>>>> + 'static>(
         &mut self,
         context: &egui::Context,
         mut full_output: FullOutput,
@@ -144,7 +146,7 @@ impl<T: Intermediate> Renderer<T> {
                 let [width, height] = image_delta.image.resolution();
 
                 if alpha_only {
-                    StoredTexture::Alpha(Texture::from_value(width, height, 0))
+                    StoredTexture::Alpha(Texture::from_value(width, height, AlphaMask(0)))
                 } else {
                     StoredTexture::Color(Texture::from_value(
                         width,
@@ -173,9 +175,11 @@ impl<T: Intermediate> Renderer<T> {
                 texture_update_offset.y..(texture_update_offset.y + source_texture_view.height());
 
             match destination_texture {
-                StoredTexture::Color(texture) => texture
-                    .view_mut::<Dynamic>(x_range, y_range)
-                    .map_from(source_texture_view, CopyMode::Nearest, premultiplied_color),
+                StoredTexture::Color(texture) => {
+                    texture
+                        .view_mut::<Dynamic>(x_range, y_range)
+                        .map_from::<Nearest, _>(source_texture_view, premultiplied_color)
+                }
                 StoredTexture::Alpha(texture) => {
                     let colored_texel_count = image
                         .pixels()
@@ -190,11 +194,9 @@ impl<T: Intermediate> Renderer<T> {
                         );
                     }
 
-                    texture.view_mut::<Dynamic>(x_range, y_range).map_from(
-                        source_texture_view,
-                        CopyMode::Nearest,
-                        |color| color.a(),
-                    );
+                    texture
+                        .view_mut::<Dynamic>(x_range, y_range)
+                        .map_from::<Nearest, _>(source_texture_view, |color| AlphaMask(color.a()));
                 }
             }
         }
@@ -214,7 +216,7 @@ impl<T: Intermediate> Renderer<T> {
     "aarch64+neon",
 ))]
 fn render_inner<
-    P: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static,
+    P: Pixel<Channel<T>, Sample = PreAlpha<Srgb<Channel<T>>>> + 'static,
     T: Intermediate,
 >(
     context: &egui::Context,
@@ -281,7 +283,7 @@ fn render_inner<
 
     #[multiversion::inherit_target]
     fn raster_groups<
-        P: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static,
+        P: Pixel<Channel<T>, Sample = PreAlpha<Srgb<Channel<T>>>> + 'static,
         T: Intermediate,
     >(
         groups: &[Group<P, T>],
@@ -389,7 +391,7 @@ fn is_premultiplied_white(color: Color32) -> bool {
 #[derive(Debug)]
 enum StoredTexture<T: Intermediate> {
     Color(OwnedTexture<PreAlpha<Srgb<Channel<T>>>>),
-    Alpha(OwnedTexture<u8>),
+    Alpha(OwnedTexture<AlphaMask<u8>>),
 }
 
 impl<T: Intermediate> StoredTexture<T> {

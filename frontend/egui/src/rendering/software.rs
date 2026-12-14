@@ -3,20 +3,21 @@ use std::sync::Arc;
 use egui::PaintCallback;
 pub use fluxemu_egui_software_renderer::RendererConfig;
 use fluxemu_egui_software_renderer::{
-    Renderer,
+    Channel, Renderer,
     callback::{Callback, CallbackInfo, CallbackTrait},
 };
 use fluxemu_frontend::graphics::{DisplayContext, GraphicsRuntime};
 use fluxemu_graphics::{
+    Pixel,
     api::{GraphicsApi, software::Software},
     shader::ShaderSource,
     texture::{
-        AsViewTexture, AsViewTextureMut, CopyMode, CowTexture, Dynamic, OwnedTexture, RefMutTexture,
+        AsViewTexture, AsViewTextureMut, CowTexture, Dynamic, Nearest, OwnedTexture, RefMutTexture,
     },
 };
 use fluxemu_math::rectangle::Rectangle;
 use fluxemu_runtime::graphics::GraphicsRequirements;
-use palette::{Srgb, Srgba, named::BLACK};
+use palette::{Srgb, Srgba, blend::PreAlpha, named::BLACK};
 
 use crate::rendering::EguiCapableGraphicsRuntime;
 
@@ -32,12 +33,14 @@ impl<P> FramebufferCallback<P> {
 
 impl<P: Clone + Send + Sync + 'static> CallbackTrait<P> for FramebufferCallback<P> {
     fn paint(&self, _callback_info: CallbackInfo, mut texture: RefMutTexture<'_, P>) {
-        texture.copy_from(&self.framebuffer, CopyMode::Nearest);
+        texture.copy_from::<Nearest>(&self.framebuffer);
     }
 }
 
 pub trait SoftwareCompatibleDisplayContext: DisplayContext {
-    type Pixel: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static;
+    type Pixel: Pixel<Channel<f32>, Sample = PreAlpha<Srgb<Channel<f32>>>>
+        + From<Srgba<u8>>
+        + 'static;
     type Surface;
     type ResizeError: std::error::Error;
     type MappingError: std::error::Error;
@@ -144,7 +147,7 @@ impl<D: SoftwareCompatibleDisplayContext> EguiCapableGraphicsRuntime
             framebuffer.height(),
             Srgba::from(BLACK).into(),
         );
-        converted_framebuffer.map_from(framebuffer, CopyMode::Nearest, From::from);
+        converted_framebuffer.map_from::<Nearest, _>(framebuffer, From::from);
 
         let callback = FramebufferCallback::new(converted_framebuffer);
 

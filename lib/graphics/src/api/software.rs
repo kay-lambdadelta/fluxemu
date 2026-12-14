@@ -12,7 +12,7 @@ use palette::{Srgba, named::BLACK};
 use crate::{
     api::{Framebuffer, GraphicsApi},
     shader::ShaderLanguage,
-    texture::{CopyMode, OwnedTexture, RefTexture},
+    texture::{Nearest, OwnedTexture, RefTexture},
 };
 
 /// Marker trait for software rendering
@@ -63,6 +63,6 @@ impl GraphicsApi for Software {
         framebuffer: &mut Self::Framebuffer,
         frame: RefTexture<'_, Srgba<u8>>,
     ) {
-        framebuffer.copy_from(frame, CopyMode::Nearest);
+        framebuffer.copy_from::<Nearest>(frame);
     }
 }

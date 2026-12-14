@@ -7,10 +7,14 @@ use egui::{
     TextureHandle, TextureOptions, Ui, ViewportId, ViewportInfo, Window,
 };
 use fixed::types::{I16F16, I32F32};
-use fluxemu_egui_software_renderer::{Intermediate, Renderer, RendererConfig};
-use fluxemu_graphics::texture::{AsViewTextureMut, OwnedTexture};
+use fluxemu_egui_software_renderer::{Channel, Intermediate, Renderer, RendererConfig};
+use fluxemu_graphics::{
+    Pixel,
+    texture::{AsViewTextureMut, OwnedTexture},
+};
 use palette::{
-    Srgba, WithAlpha,
+    Srgb, Srgba, WithAlpha,
+    blend::PreAlpha,
     cast::Packed,
     named::BLACK,
     rgb::channels::{Bgra, Rgba},
@@ -150,7 +154,7 @@ impl Scene {
 
 fn render<
     I: Intermediate,
-    P: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static,
+    P: Pixel<Channel<I>, Sample = PreAlpha<Srgb<Channel<I>>>> + From<Srgba<u8>> + 'static,
     const W: usize,
     const H: usize,
 >(

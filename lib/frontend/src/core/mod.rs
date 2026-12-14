@@ -10,7 +10,7 @@ use fluxemu_environment::Environment;
 use fluxemu_graphics::{
     api::{GraphicsApi, software::Software},
     shader::ShaderSource,
-    texture::{CopyMode, Dynamic, OwnedTexture},
+    texture::{Dynamic, Nearest, OwnedTexture},
 };
 use fluxemu_input::host::HostInputDeviceInstanceId;
 use fluxemu_platform::MaybeSend;
@@ -749,7 +749,7 @@ impl<P: Platform> FrontendCore<P> {
                         screenshot.height(),
                         BLACK.into(),
                     );
-                    cropped.copy_from(screenshot, CopyMode::Nearest);
+                    cropped.copy_from::<Nearest>(screenshot);
 
                     Some(cropped)
                 })
@@ -945,7 +945,7 @@ impl<P: Platform<GraphicsApi = Software>> FrontendCore<P> {
                 .view::<Dynamic>(display_rectangle.x_range(), display_rectangle.y_range());
 
             let mut captured = OwnedTexture::from_value(view.width(), view.height(), BLACK.into());
-            captured.copy_from(view, CopyMode::Nearest);
+            captured.copy_from::<Nearest>(view);
 
             (captured, display_geometry.display_size(framebuffer))
         })

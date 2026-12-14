@@ -3,7 +3,7 @@ use std::sync::Arc;
 use egui::TextureId;
 use fluxemu_math::rectangle::Rectangle;
 use nalgebra::{Point2, Vector2};
-use palette::{Srgb, Srgba, blend::PreAlpha};
+use palette::{Srgb, blend::PreAlpha};
 
 use crate::{
     callback::Callback,
@@ -40,7 +40,7 @@ pub struct Triangle<I: Intermediate> {
 pub struct SolidQuad<I: Intermediate> {
     pub rectangle: Rectangle<I>,
     // This is only for single color quads
-    pub color: Srgba<Channel<I>>,
+    pub color: PreAlpha<Srgb<Channel<I>>>,
 }
 
 #[derive(Debug)]

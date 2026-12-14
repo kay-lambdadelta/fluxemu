@@ -2,7 +2,7 @@ use std::fmt::{Debug, Display};
 
 use fluxemu_graphics::{
     api::GraphicsApi,
-    texture::{AsViewTexture, CopyMode, Dynamic, OwnedTexture, Texture},
+    texture::{AsViewTexture, Dynamic, Nearest, OwnedTexture, Texture},
 };
 use fluxemu_platform::Platform;
 use fluxemu_runtime::{
@@ -77,7 +77,7 @@ impl<G: GraphicsApi> Chip8Display<G> {
                 0..self.state.staging_buffer.width(),
                 0..self.state.staging_buffer.height(),
             )
-            .copy_from(&self.state.staging_buffer, CopyMode::Nearest);
+            .copy_from::<Nearest>(&self.state.staging_buffer);
 
         self.state.staging_buffer = new_staging_buffer;
         self.state.hires = is_hires;

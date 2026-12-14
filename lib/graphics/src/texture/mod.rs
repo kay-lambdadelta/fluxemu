@@ -13,8 +13,10 @@ use rayon::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod copy_mode;
 pub mod layout;
 
+pub use copy_mode::{Bilinear, CopyMode, Lanczos, Nearest};
 pub use layout::{Dynamic, Fixed, Layout};
 
 pub type OwnedTexture<T, LAYOUT = Dynamic> = Texture<Box<[T]>, LAYOUT>;
@@ -286,25 +288,30 @@ impl<STORAGE: Storage, LAYOUT: Layout> Texture<STORAGE, LAYOUT> {
 
     /// Copy a region from another texture into this texture
     #[inline]
-    pub fn copy_from(&mut self, other: impl AsViewTexture<STORAGE::Pixel>, mode: CopyMode)
-    where
+    pub fn copy_from<Mode: CopyMode<STORAGE::Pixel, STORAGE::Pixel>>(
+        &mut self,
+        other: impl AsViewTexture<STORAGE::Pixel>,
+    ) where
         STORAGE: StorageMut,
         STORAGE::Pixel: Clone,
     {
-        self.map_from(other, mode, identity);
+        self.map_from::<Mode, _>(other, identity);
     }
 
     /// Copy a region from another texture into this texture, with a custom mapping function
     #[inline]
-    pub fn map_from<T2: Clone>(
+    pub fn map_from<Mode: CopyMode<SourcePixel, STORAGE::Pixel>, SourcePixel: Clone>(
         &mut self,
-        other: impl AsViewTexture<T2>,
-        mode: CopyMode,
-        mut map: impl FnMut(T2) -> STORAGE::Pixel,
+        other: impl AsViewTexture<SourcePixel>,
+        map: impl Fn(SourcePixel) -> STORAGE::Pixel + Sync,
     ) where
         STORAGE: StorageMut,
     {
         let other = other.as_view();
+
+        if self.size().min() == 0 || other.size().min() == 0 {
+            return;
+        }
 
         if self.size() == other.size() {
             if self.layout.storage_size() == other.layout.storage_size() {
@@ -324,25 +331,22 @@ impl<STORAGE: Storage, LAYOUT: Layout> Texture<STORAGE, LAYOUT> {
             return;
         }
 
-        match mode {
-            CopyMode::Nearest => {
-                let ratio = Vector2::new(
-                    other.width() as f32 / self.width() as f32,
-                    other.height() as f32 / self.height() as f32,
-                );
+        Mode::map_copy(self, other, map);
+    }
 
-                for y in 0..self.height() {
-                    for x in 0..self.width() {
-                        let source_position = Point2::new(
-                            ((x as f32 + 0.5) * ratio.x) as usize,
-                            ((y as f32 + 0.5) * ratio.y) as usize,
-                        );
-
-                        self[Point2::new(x, y)] = map(other[source_position].clone());
-                    }
-                }
-            }
-        }
+    /// Return a new [`OwnedTexture`] resized to the requested dimensions using the given copy mode
+    #[inline]
+    pub fn resized<Mode: CopyMode<STORAGE::Pixel, STORAGE::Pixel>>(
+        &self,
+        width: usize,
+        height: usize,
+    ) -> OwnedTexture<STORAGE::Pixel>
+    where
+        STORAGE::Pixel: Clone + Default,
+    {
+        let mut output = OwnedTexture::new(width, height);
+        output.copy_from::<Mode>(self.view(.., ..));
+        output
     }
 
     /// Flip this texture on its x-axis
@@ -843,11 +847,6 @@ fn resolve_range(range: impl RangeBounds<usize>, max: usize) -> (usize, usize) {
     );
 
     (start, end)
-}
-
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CopyMode {
-    Nearest,
 }
 
 pub trait AsViewTexture<P, LAYOUT: Layout = Dynamic> {

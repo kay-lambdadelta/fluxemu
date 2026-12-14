@@ -1,12 +1,14 @@
 use std::ops::RangeInclusive;
 
-use fluxemu_graphics::texture::{AsViewTexture, Dynamic, Storage, StorageMut, Texture};
+use fluxemu_graphics::{
+    Pixel,
+    texture::{AsViewTexture, Dynamic, Storage, StorageMut, Texture},
+};
 use fluxemu_math::{range::ContiguousRange, rectangle::Rectangle};
 use nalgebra::{Point2, SMatrix, Vector2, Vector3};
 use palette::{
-    Alpha, Srgb, Srgba,
+    Srgb,
     blend::{Compose, PreAlpha},
-    stimulus::IntoStimulus,
 };
 
 use crate::{
@@ -15,33 +17,9 @@ use crate::{
     powerof2::PowerOfTwoIter,
 };
 
-pub trait Texel<I: Intermediate>: Copy {
-    fn to_premultiplied(self) -> PreAlpha<Srgb<Channel<I>>>;
-}
-
-impl<I: Intermediate> Texel<I> for PreAlpha<Srgb<Channel<I>>> {
-    #[inline(always)]
-    fn to_premultiplied(self) -> PreAlpha<Srgb<Channel<I>>> {
-        self
-    }
-}
-
-// Alpha only textures are premultiplied white
-impl<I: Intermediate> Texel<I> for u8 {
-    #[inline(always)]
-    fn to_premultiplied(self) -> PreAlpha<Srgb<Channel<I>>> {
-        let alpha: Channel<I> = self.into_stimulus();
-
-        PreAlpha {
-            color: Srgb::new(alpha, alpha, alpha),
-            alpha,
-        }
-    }
-}
-
 #[inline(always)]
 pub fn fill_quad<
-    P: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static,
+    P: Pixel<Channel<I>, Sample = PreAlpha<Srgb<Channel<I>>>> + 'static,
     I: Intermediate,
 >(
     clip: Rectangle<I>,
@@ -67,14 +45,14 @@ pub fn fill_quad<
 
     target_texture
         .view_mut::<Dynamic>(rect.x_range(), rect.y_range())
-        .fill(solid_quad.color.into_format().into());
+        .fill(P::from_sample(solid_quad.color));
 }
 
 #[inline(always)]
 pub fn fill_triangle<
-    P: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static,
+    P: Pixel<Channel<I>, Sample = PreAlpha<Srgb<Channel<I>>>> + 'static,
     I: Intermediate,
-    S: Texel<I>,
+    S: Pixel<Channel<I>, Sample = PreAlpha<Srgb<Channel<I>>>>,
 >(
     clip: Rectangle<I>,
     triangle: Triangle<I>,
@@ -306,9 +284,9 @@ pub fn fill_triangle<
 #[inline(always)]
 fn pixel_rounds<
     const C: usize,
-    P: From<Srgba<u8>> + Into<Srgba<u8>> + Send + Sync + Copy + 'static,
+    P: Pixel<Channel<I>, Sample = PreAlpha<Srgb<Channel<I>>>> + 'static,
     I: Intermediate,
-    S: Texel<I>,
+    S: Pixel<Channel<I>, Sample = PreAlpha<Srgb<Channel<I>>>>,
 >(
     mut target_row: Texture<impl StorageMut<Pixel = P>>,
     texture_pixels: &[S],
@@ -375,8 +353,9 @@ fn pixel_rounds<
         // SAFETY:
         //  We clamped to the texture size while producing the texture coordinates, and the caller
         //  ensures the texture has at most u32::MAX pixels so the index can't overflow
-        let texture_pixel =
-            unsafe { texture_pixels.get_unchecked(texture_index as usize) }.to_premultiplied();
+        let texture_pixel = unsafe { texture_pixels.get_unchecked(texture_index as usize) }
+            .clone()
+            .to_sample();
 
         sampled_texture_color
             .row_mut(index)
@@ -395,12 +374,11 @@ fn pixel_rounds<
 
     let mut destination_colors: SMatrix<_, C, 4> = SMatrix::from_element(Channel(I::zero()));
     for index in 0..C {
-        let destination_color: Srgba<Channel<I>> =
-            target_row[Point2::new(index, 0)].into().into_format();
+        let destination_color = target_row[Point2::new(index, 0)].clone().to_sample();
 
         destination_colors
             .row_mut(index)
-            .copy_from_slice(destination_color.premultiply().as_ref());
+            .copy_from_slice(destination_color.as_ref());
     }
 
     let mut output_colors: SMatrix<_, C, 4> = SMatrix::from_element(Channel(I::zero()));
@@ -423,17 +401,7 @@ fn pixel_rounds<
         let output_color = output_colors.row(index).transpose();
         let output_color: PreAlpha<Srgb<Channel<I>>> = PreAlpha::from(<[_; 4]>::from(output_color));
 
-        let inverse_alpha = if output_color.alpha.0.is_zero() {
-            Channel(I::zero())
-        } else {
-            Channel(I::one()) / output_color.alpha
-        };
-        let output_color: Srgba<Channel<I>> = Alpha {
-            color: output_color.color * inverse_alpha,
-            alpha: output_color.alpha,
-        };
-
-        target_row[Point2::new(index, 0)] = output_color.into_format().into();
+        target_row[Point2::new(index, 0)] = P::from_sample(output_color);
     }
 }
 

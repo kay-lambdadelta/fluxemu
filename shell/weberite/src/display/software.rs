@@ -4,7 +4,7 @@ use fluxemu_frontend::graphics::GraphicsRuntime;
 use fluxemu_graphics::{
     api::software::Software,
     shader::ShaderSource,
-    texture::{AsViewTexture, CopyMode, CowTexture, OwnedTexture, RefMutTexture},
+    texture::{AsViewTexture, CowTexture, Nearest, OwnedTexture, RefMutTexture},
 };
 use fluxemu_runtime::graphics::{DisplayGeometry, GraphicsRequirements};
 use nalgebra::Vector2;
@@ -89,7 +89,7 @@ impl CanvasGraphicsRuntime for SoftwareGraphicsRuntime {
             dimensions.y,
             bytemuck::cast_slice_mut(&mut buffer),
         );
-        target.map_from(frame, CopyMode::Nearest, From::from);
+        target.map_from::<Nearest, _>(frame, From::from);
 
         Ok(buffer.present()?)
     }

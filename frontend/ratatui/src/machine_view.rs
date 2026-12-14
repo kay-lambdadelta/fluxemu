@@ -1,4 +1,4 @@
-use fluxemu_graphics::texture::{AsViewTexture, CopyMode, OwnedTexture, RefMutTexture};
+use fluxemu_graphics::texture::{AsViewTexture, Nearest, OwnedTexture, RefMutTexture};
 use image::{DynamicImage, RgbaImage};
 use nalgebra::Vector2;
 use palette::Srgba;
@@ -93,11 +93,10 @@ fn scale_to_cells(
     let mut image = RgbaImage::new(size.x as u32, size.y as u32);
     let (pixels, _) = image.as_chunks_mut::<4>();
 
-    RefMutTexture::from_storage(size.x, size.y, pixels).map_from(
-        framebuffer,
-        CopyMode::Nearest,
-        |pixel: Srgba<u8>| [pixel.red, pixel.green, pixel.blue, u8::MAX],
-    );
+    RefMutTexture::from_storage(size.x, size.y, pixels)
+        .map_from::<Nearest, _>(framebuffer, |pixel: Srgba<u8>| {
+            [pixel.red, pixel.green, pixel.blue, u8::MAX]
+        });
 
     DynamicImage::ImageRgba8(image)
 }
