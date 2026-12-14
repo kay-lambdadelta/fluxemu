@@ -2348,6 +2348,7 @@ dependencies = [
  "confique",
  "dirs",
  "fluxemu-environment",
+ "fluxemu-identity",
  "fluxemu-program",
  "indexmap 2.15.0",
  "ron",

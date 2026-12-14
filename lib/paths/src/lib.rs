@@ -1,12 +1,20 @@
 use std::{
-    collections::BTreeMap, fs::create_dir_all, num::Wrapping, ops::Deref, path::PathBuf,
-    sync::LazyLock, time::Duration,
+    collections::BTreeMap,
+    fs::{OpenOptions, create_dir_all},
+    io::{self, ErrorKind, Write},
+    num::Wrapping,
+    ops::Deref,
+    path::PathBuf,
+    sync::LazyLock,
+    time::Duration,
 };
 
 use confique::Config;
 use fluxemu_environment::{
-    Environment, audio::AudioSettings, graphics::GraphicsSettings, simulation::SimulationSettings,
+    Environment, audio::AudioSettings, graphics::GraphicsSettings, profile::ProfileSettings,
+    simulation::SimulationSettings,
 };
+use fluxemu_identity::{Avatar, Seed};
 use fluxemu_program::RomStoreSpecification;
 use indexmap::IndexMap;
 use ron::{Options, extensions::Extensions, ser::PrettyConfig};
@@ -42,6 +50,72 @@ pub static ENVIRONMENT_LOCATION: LazyLock<PathBuf> = LazyLock::new(|| {
     }
 });
 
+pub static IDENTITY_LOCATION: LazyLock<PathBuf> =
+    LazyLock::new(|| ENVIRONMENT_LOCATION.parent().unwrap().join("identity"));
+
+pub static AVATAR_LOCATION: LazyLock<PathBuf> =
+    LazyLock::new(|| STORAGE_DIRECTORY.join("avatar.webp"));
+
+pub fn load_avatar() -> io::Result<Option<Avatar>> {
+    match std::fs::read(AVATAR_LOCATION.deref()) {
+        Ok(bytes) => Avatar::from_webp(&bytes)
+            .map(Some)
+            .map_err(|error| io::Error::new(ErrorKind::InvalidData, error)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn save_avatar(avatar: Option<&Avatar>) -> io::Result<()> {
+    let _ = create_dir_all(AVATAR_LOCATION.parent().unwrap());
+
+    match avatar {
+        Some(avatar) => {
+            let webp = avatar
+                .to_webp()
+                .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))?;
+            std::fs::write(AVATAR_LOCATION.deref(), webp)
+        }
+        None => match std::fs::remove_file(AVATAR_LOCATION.deref()) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+    }
+}
+
+pub fn load_identity() -> io::Result<Seed> {
+    let _ = create_dir_all(IDENTITY_LOCATION.parent().unwrap());
+
+    loop {
+        match std::fs::read_to_string(IDENTITY_LOCATION.deref()) {
+            Ok(text) => {
+                return Seed::from_hex(&text)
+                    .map_err(|error| io::Error::new(ErrorKind::InvalidData, error));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+
+        let seed = Seed::generate();
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+
+        match options.open(IDENTITY_LOCATION.deref()) {
+            Ok(mut file) => {
+                file.write_all(seed.to_hex().as_bytes())?;
+                file.sync_all()?;
+
+                return Ok(seed);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 pub fn load_environment() -> Environment {
     let _ = create_dir_all(STORAGE_DIRECTORY.deref());
     let _ = create_dir_all(ENVIRONMENT_LOCATION.deref().parent().unwrap());
@@ -55,6 +129,7 @@ pub fn load_environment() -> Environment {
         },
         audio: AudioSettings::default(),
         simulation: SimulationSettings::default(),
+        profile: ProfileSettings::default(),
         file_browser_home_directory: std::env::home_dir().unwrap_or(STORAGE_DIRECTORY.clone()),
         log_location: STORAGE_DIRECTORY.join("log"),
         database_location: STORAGE_DIRECTORY.join("database.redb"),
