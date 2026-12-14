@@ -182,7 +182,16 @@ impl<D: WebgpuCompatibleDisplayContext> EguiCapableGraphicsRuntime for WebgpuGra
 
         let clear_color: Srgb<_> = clear_color.into();
 
-        match surface.get_current_texture() {
+        for (new_texture_id, image_delta) in full_output
+            .textures_delta
+            .set
+            .drain()
+            .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
+        {
+            renderer.update_texture(device, queue, new_texture_id, &image_delta);
+        }
+
+        let needs_refresh = match surface.get_current_texture() {
             CurrentSurfaceTexture::Success(surface_texture) => {
                 let surface_texture_size = surface_texture.texture.size();
 
@@ -218,15 +227,6 @@ impl<D: WebgpuCompatibleDisplayContext> EguiCapableGraphicsRuntime for WebgpuGra
                 let primitives =
                     context.tessellate(full_output.shapes, full_output.pixels_per_point);
 
-                for (new_texture_id, image_delta) in full_output
-                    .textures_delta
-                    .set
-                    .drain()
-                    .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
-                {
-                    renderer.update_texture(device, queue, new_texture_id, &image_delta);
-                }
-
                 let screen_descriptor = ScreenDescriptor {
                     size_in_pixels: [surface_texture_size.width, surface_texture_size.height],
                     pixels_per_point: full_output.pixels_per_point,
@@ -248,24 +248,30 @@ impl<D: WebgpuCompatibleDisplayContext> EguiCapableGraphicsRuntime for WebgpuGra
                     &screen_descriptor,
                 );
 
-                for remove_texture_id in full_output.textures_delta.free.iter() {
-                    tracing::trace!("Freeing egui texture {:?}", remove_texture_id);
-
-                    renderer.free_texture(remove_texture_id);
-                }
-
                 let command_buffer = encoder.finish();
 
                 queue.submit([command_buffer]);
 
                 self.display_handle.pre_present_notify();
                 queue.present(surface_texture);
+
+                false
             }
             current_surface_texture => {
                 drop(current_surface_texture);
 
-                self.refresh_surface();
+                true
             }
+        };
+
+        for remove_texture_id in full_output.textures_delta.free.drain() {
+            tracing::trace!("Freeing egui texture {:?}", remove_texture_id);
+
+            renderer.free_texture(&remove_texture_id);
+        }
+
+        if needs_refresh {
+            self.refresh_surface();
         }
     }
 

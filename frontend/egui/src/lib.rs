@@ -6,6 +6,7 @@ mod input;
 mod library;
 mod marquee;
 mod menu_panel;
+mod profile;
 pub mod rendering;
 mod rom_stores;
 mod settings;
@@ -34,8 +35,10 @@ use crate::{
     library::{Library, LibraryState},
     marquee::NotificationMarquee,
     menu_panel::{MenuPanel, TabId},
+    profile::ProfileEditor,
     rendering::EguiCapableGraphicsRuntime,
     rom_stores::RomStoreEditor,
+    settings::SettingsCategory,
     slots::SlotList,
     utils::{allocate_fill_aspect, paint_focus_outline, setup_egui_context, to_egui_color},
 };
@@ -53,7 +56,9 @@ pub struct Frontend<P: Platform> {
     snapshot_slots: SlotList,
     save_slots: SlotList,
     rom_store_editor: RomStoreEditor,
+    settings_category: SettingsCategory,
     simulation_controller_ui_state: simulation_controller::State,
+    profile_editor: ProfileEditor,
     debug_overlay_visible: bool,
     notification_marquee: NotificationMarquee,
     font_definitions: FontDefinitions,
@@ -85,7 +90,9 @@ impl<P: Platform> Frontend<P> {
             snapshot_slots: SlotList::default(),
             save_slots: SlotList::default(),
             rom_store_editor,
+            settings_category: SettingsCategory::default(),
             simulation_controller_ui_state: simulation_controller::State::default(),
+            profile_editor: ProfileEditor::default(),
             debug_overlay_visible: false,
             notification_marquee: NotificationMarquee::default(),
             font_definitions,

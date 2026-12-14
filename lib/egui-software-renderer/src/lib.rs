@@ -104,7 +104,7 @@ impl<T: Intermediate> Renderer<T> {
     ) {
         self.update_textures(&mut full_output);
 
-        let to_free = full_output.textures_delta.free.clone();
+        let to_free = std::mem::take(&mut full_output.textures_delta.free);
         let target_texture = target_texture.as_view_mut();
 
         render_inner(

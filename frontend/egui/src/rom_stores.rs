@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use egui::{Button, ComboBox, TextEdit, Ui, vec2};
+use egui::{Button, ComboBox, Frame, TextEdit, Ui, vec2};
 use fluxemu_frontend::{FrontendCore, Platform};
 use fluxemu_program::RomStoreSpecification;
 use indexmap::IndexMap;
@@ -95,16 +95,18 @@ impl RomStoreEditor {
 
         for (store_index, draft) in self.drafts.iter_mut().enumerate() {
             ui.push_id(store_index, |ui| {
-                if show_store(
-                    ui,
-                    draft,
-                    name_validity[store_index],
-                    &self.available_schemes,
-                ) {
-                    removed_store = Some(store_index);
-                }
+                Frame::group(ui.style()).inner_margin(8.0).show(ui, |ui| {
+                    if show_store(
+                        ui,
+                        draft,
+                        name_validity[store_index],
+                        &self.available_schemes,
+                    ) {
+                        removed_store = Some(store_index);
+                    }
+                });
             });
-            ui.separator();
+            ui.add_space(6.0);
         }
 
         if let Some(store_index) = removed_store {

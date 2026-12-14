@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use fluxemu_graphics::texture::{Dynamic, Lanczos, RefTexture};
 use fluxemu_identity::{AVATAR_SIDE, Avatar, ProfileError};
-use image::{ImageReader, Limits};
+use image::{ImageFormat, ImageReader, Limits};
 use nalgebra::Vector2;
 use palette::Srgba;
 use thiserror::Error;
@@ -25,6 +25,12 @@ fn limits(max_side: u32) -> Limits {
     limits.max_image_height = Some(max_side);
 
     limits
+}
+
+pub fn supported_avatar_extensions() -> impl Iterator<Item = &'static str> {
+    ImageFormat::all()
+        .filter(ImageFormat::reading_enabled)
+        .flat_map(|format| format.extensions_str().iter().copied())
 }
 
 pub fn prepare_avatar(picture: &[u8]) -> Result<Avatar, AvatarError> {

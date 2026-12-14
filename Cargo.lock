@@ -2148,6 +2148,7 @@ dependencies = [
  "fluxemu-environment",
  "fluxemu-frontend",
  "fluxemu-graphics",
+ "fluxemu-identity",
  "fluxemu-input",
  "fluxemu-locale",
  "fluxemu-math",

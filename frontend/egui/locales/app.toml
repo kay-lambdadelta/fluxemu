@@ -109,6 +109,27 @@ en = "Speed"
 [settings.fast_forward_speed]
 en = "Fast forward speed"
 
+[settings.profile]
+en = "Profile"
+
+[settings.name]
+en = "Name"
+
+[settings.picture]
+en = "Picture"
+
+[settings.no_picture]
+en = "No picture"
+
+[settings.remove_picture]
+en = "Remove"
+
+[settings.load_picture]
+en = "Load"
+
+[settings.picture_path_hint]
+en = "Path to an image"
+
 [slots.slot]
 en = "Slot"
 

@@ -19,6 +19,6 @@ pub use core::{FrontendCore, FrontendEvent, InputRouting, SessionId};
 pub use library::{Identification, LibraryEntry};
 pub use metadata::{SlotInfo, SlotKind, SlotMetadata};
 pub use platform::Platform;
-pub use profile::{AvatarError, prepare_avatar};
+pub use profile::{AvatarError, prepare_avatar, supported_avatar_extensions};
 
 rust_i18n::i18n!("locales", fallback = "en");
