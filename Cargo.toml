@@ -26,6 +26,11 @@ byte-unit = "5.2"
 bytemuck = { version = "1.25", features = ["derive"] }
 bytes = "1.12"
 clap = { version = "4.6", features = ["derive"] }
+clatter = {
+  version = "2.3",
+  default-features = false,
+  features = ["alloc", "getrandom", "std", "use-chacha20poly1305", "use-rust-crypto-ml-kem"]
+}
 confique = "0.5"
 cpal = "0.18"
 crc32fast = "1.5"
@@ -61,6 +66,8 @@ libseat = "0.2"
 lucide-icons = "1.91"
 md-5 = "0.11"
 memmap2 = "0.9"
+ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
+ml-kem = { version = "0.2", features = ["deterministic", "zeroize"] }
 multiversion = "0.9"
 naga = "30.0"
 nalgebra = {
@@ -134,6 +141,7 @@ web-sys = "0.3"
 wgpu = "30.0"
 winit = "0.30"
 xkbcommon = "0.9"
+zeroize = { version = "1.9", features = ["derive"] }
 zip = "9.9"
 
 fluxemu-audio = { path = "lib/audio" }
@@ -142,6 +150,7 @@ fluxemu-egui-software-renderer = { path = "lib/egui-software-renderer" }
 fluxemu-environment = { path = "lib/environment" }
 fluxemu-frontend = { path = "lib/frontend" }
 fluxemu-graphics = { path = "lib/graphics" }
+fluxemu-identity = { path = "lib/identity" }
 fluxemu-input = { path = "lib/input" }
 fluxemu-locale = { path = "lib/locale" }
 fluxemu-macros = { path = "lib/macros" }

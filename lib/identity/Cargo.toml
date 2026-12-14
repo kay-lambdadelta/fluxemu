@@ -1,0 +1,28 @@
+[package]
+name = "fluxemu-identity"
+version = "0.0.1"
+edition = { workspace = true }
+rust-version = { workspace = true }
+repository = { workspace = true }
+license = { workspace = true }
+
+[dependencies]
+blake3 = { workspace = true }
+bytemuck = { workspace = true }
+clatter = { workspace = true }
+data-encoding = { workspace = true }
+fluxemu-graphics = { workspace = true }
+image = { workspace = true, features = ["webp"] }
+ml-dsa = { workspace = true }
+ml-kem = { workspace = true }
+palette = { workspace = true }
+rand = { workspace = true }
+rmp-serde = { workspace = true }
+serde = { workspace = true }
+serde_with = { workspace = true }
+strum = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+
+[lints]
+workspace = true
