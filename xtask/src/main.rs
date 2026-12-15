@@ -5,14 +5,15 @@ use clap::Parser;
 use crate::{
     cli::{Cli, CliAction},
     error::Error,
-    serve_weberite::serve_weberite,
     switch::switch,
+    weberite::serve_weberite,
 };
 
 mod cli;
+mod command;
 mod error;
-mod serve_weberite;
 mod switch;
+mod weberite;
 
 fn main() -> ExitCode {
     match run() {
