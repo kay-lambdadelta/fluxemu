@@ -3,6 +3,8 @@ use clatter::{
     traits::{CryptoComponent, Hash},
 };
 
+// Clatter does not natively support BLAKE3, but it is very good, and already the standard for the codebase
+
 #[derive(Default, Clone)]
 pub struct Blake3(blake3::Hasher);
 
