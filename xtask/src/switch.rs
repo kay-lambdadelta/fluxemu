@@ -1,4 +1,7 @@
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use crate::error::Error;
 
@@ -84,9 +87,11 @@ fn remove_symlink(link: &Path) -> Result<(), Error> {
 }
 
 fn create_symlink(target: &Path, link: &Path) -> Result<(), Error> {
+    let target: PathBuf = target.components().collect();
+
     cfg_select! {
-        unix => std::os::unix::fs::symlink(target, link),
-        windows => std::os::windows::fs::symlink_file(target, link),
+        unix => std::os::unix::fs::symlink(&target, link),
+        windows => std::os::windows::fs::symlink_file(&target, link),
     }
     .map_err(|source| Error::Symlink {
         link: link.to_path_buf(),
