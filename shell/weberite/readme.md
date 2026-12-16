@@ -2,7 +2,7 @@
 
 This is the shell implementation for web browsers, built around wasm and Emscripten.
 
-A nightly deployment of it exists via [Github Pages](https://kay-lambdadelta.github.io/fluxemu/)
+A nightly deployment of it exists via [Github Pages](https://fluxemu.github.io/FluxEMU/)
 
 > [!WARNING]
 > This shell is an early prototype, and is not anywhere near feature complete.

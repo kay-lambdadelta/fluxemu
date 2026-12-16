@@ -1,7 +1,7 @@
 # FluxEMU
 
-[![Check](https://github.com/kay-lambdadelta/fluxemu/actions/workflows/check.yml/badge.svg)](https://github.com/kay-lambdadelta/fluxemu/actions/workflows/check.yml)
-[![Package](https://github.com/kay-lambdadelta/fluxemu/actions/workflows/package.yml/badge.svg)](https://github.com/kay-lambdadelta/fluxemu/actions/workflows/package.yml)
+[![Check](https://github.com/FluxEMU/FluxEMU/actions/workflows/check.yml/badge.svg)](https://github.com/FluxEMU/FluxEMU/actions/workflows/check.yml)
+[![Package](https://github.com/FluxEMU/FluxEMU/actions/workflows/package.yml/badge.svg)](https://github.com/FluxEMU/FluxEMU/actions/workflows/package.yml)
 
 FluxEMU is a prototype multisystem hardware emulation framework written in Rust.
 
