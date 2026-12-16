@@ -14,7 +14,10 @@ pub use super::{
     HISTORICAL_SAMPLE_WINDOW, JITTER_CEILING, MAX_SCHEDULE_DRIFT, MIN_PROBE_DELTA,
     OVERSHOOT_EMA_ALPHA, PROBE_INTERVAL, PROBE_WINDOW,
 };
-use crate::{audio::mixer::AudioMixer, simulation_controller::SharedState};
+use crate::{
+    audio::mixer::AudioMixer,
+    simulation_controller::{BetweenRuns, HOLD_INTERVAL, HookSlot, SharedState},
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub enum WalkBias {
@@ -104,12 +107,35 @@ pub fn simulation_controller_loop(
             continue;
         }
 
+        let hold = if let Some(HookSlot(hook)) = &mut *shared.between_runs.lock().unwrap() {
+            let mut between_runs = BetweenRuns {
+                machine: &machine,
+                audio_mixer: &audio_mixer,
+                speed_adjustment: &shared.speed_adjustment,
+                hold: false,
+            };
+
+            hook(&mut between_runs);
+
+            between_runs.hold
+        } else {
+            false
+        };
+
+        if hold {
+            next_deadline = None;
+            std::thread::sleep(HOLD_INTERVAL);
+
+            continue;
+        }
+
         let execution_timeslice = {
             let guard = shared.state.lock().unwrap();
             guard.execution_timeslice
         };
 
-        let speed = f32::from_bits(shared.speed.load(Ordering::Relaxed));
+        let speed = f32::from_bits(shared.speed.load(Ordering::Relaxed))
+            * f32::from_bits(shared.speed_adjustment.load(Ordering::Relaxed));
         let guest_timeslice = execution_timeslice * speed;
 
         let runtime_guard = machine.enter_runtime();

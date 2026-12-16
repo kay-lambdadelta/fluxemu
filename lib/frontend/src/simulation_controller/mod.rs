@@ -1,4 +1,5 @@
 use std::{
+    fmt::{self, Debug},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -26,6 +27,7 @@ pub const DIMINISHING_RETURNS_ELASTICITY: f32 = 0.4;
 pub const MIN_PROBE_DELTA: f32 = 0.05;
 pub const PROBE_WINDOW: usize = 64;
 pub const PROBE_INTERVAL: Duration = Duration::from_secs(1);
+pub const HOLD_INTERVAL: Duration = Duration::from_millis(1);
 
 #[derive(Debug)]
 pub struct Controller {
@@ -51,6 +53,8 @@ impl Controller {
             paused: AtomicBool::new(true),
             should_exit: AtomicBool::new(false),
             speed: AtomicU32::new(1.0f32.to_bits()),
+            speed_adjustment: AtomicU32::new(1.0f32.to_bits()),
+            between_runs: Mutex::default(),
             state: Mutex::default(),
         });
 
@@ -95,8 +99,62 @@ impl Controller {
         f32::from_bits(self.shared.speed.load(Ordering::Relaxed))
     }
 
+    pub fn set_between_runs(&self, hook: Option<BetweenRunsHook>) {
+        let unset = hook.is_none();
+        *self.shared.between_runs.lock().unwrap() = hook.map(HookSlot);
+
+        if unset {
+            self.shared
+                .speed_adjustment
+                .store(1.0f32.to_bits(), Ordering::Relaxed);
+        }
+    }
+
     pub fn get_state_snapshot(&self) -> SimulationControllerState {
         self.shared.state.lock().unwrap().clone()
+    }
+}
+
+pub type BetweenRunsHook = Box<dyn FnMut(&mut BetweenRuns<'_>) + Send>;
+
+struct HookSlot(BetweenRunsHook);
+
+impl Debug for HookSlot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("BetweenRunsHook")
+    }
+}
+
+pub struct BetweenRuns<'a> {
+    machine: &'a Arc<Machine>,
+    audio_mixer: &'a AudioMixer,
+    speed_adjustment: &'a AtomicU32,
+    hold: bool,
+}
+
+impl BetweenRuns<'_> {
+    pub fn machine(&self) -> &Arc<Machine> {
+        self.machine
+    }
+
+    pub fn discard_machine_samples(&self) {
+        self.audio_mixer
+            .discard_machine_samples(&self.machine.enter_runtime());
+    }
+
+    pub fn set_speed_adjustment(&self, adjustment: f32) {
+        if !adjustment.is_finite() || adjustment <= 0.0 {
+            tracing::error!("Ignoring invalid speed adjustment {}", adjustment);
+
+            return;
+        }
+
+        self.speed_adjustment
+            .store(adjustment.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn hold(&mut self) {
+        self.hold = true;
     }
 }
 
@@ -105,5 +163,7 @@ struct SharedState {
     paused: AtomicBool,
     should_exit: AtomicBool,
     speed: AtomicU32,
+    speed_adjustment: AtomicU32,
+    between_runs: Mutex<Option<HookSlot>>,
     state: Mutex<SimulationControllerState>,
 }
