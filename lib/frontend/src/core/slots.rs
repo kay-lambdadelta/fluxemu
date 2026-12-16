@@ -278,6 +278,16 @@ impl<P: Platform> FrontendCore<P> {
     }
 
     pub fn use_save_slot(&mut self, session: SessionId, slot: SlotId) {
+        if !self
+            .sessions
+            .get(&session)
+            .is_some_and(|session| session.saves_enabled)
+        {
+            tracing::warn!("Cannot switch save slot while saves are disabled for this session");
+
+            return;
+        }
+
         let Some(directory) = self.slot_directory(session, SlotKind::Save) else {
             return;
         };

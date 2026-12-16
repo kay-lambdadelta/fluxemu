@@ -43,10 +43,11 @@ impl<P: Platform> FrontendCore<P> {
 
         let program_manager = self.program_manager.clone();
         let machine_factories = self.machine_factory_manager.clone();
+        let seed = session.machine_seed;
 
         session.machine_initialization = Some(spawn(
             &self.runtime,
-            construct_machine(program_manager, machine_factories, manifest),
+            construct_machine(program_manager, machine_factories, manifest, seed),
         ));
     }
 
@@ -99,6 +100,7 @@ impl<P: Platform> FrontendCore<P> {
 
         // NOTE: This will block the ui
         current_session.bring_down_machine();
+        let saves_enabled = current_session.saves_enabled;
 
         initialize_graphics(&sealed_machine_builder);
 
@@ -120,16 +122,20 @@ impl<P: Platform> FrontendCore<P> {
         // Exit runtime
         drop(runtime_guard);
 
-        let save_location = machine.program_specification().and_then(|specification| {
-            let directory = program_directory(&self.environment.save_directory, &specification.id);
-            let slot = self.available_save_slot(session, &specification.id, &directory);
+        let save_location = saves_enabled
+            .then(|| machine.program_specification())
+            .flatten()
+            .and_then(|specification| {
+                let directory =
+                    program_directory(&self.environment.save_directory, &specification.id);
+                let slot = self.available_save_slot(session, &specification.id, &directory);
 
-            if slot.is_none() {
-                tracing::error!("Every save slot is in use, progress will not be saved");
-            }
+                if slot.is_none() {
+                    tracing::error!("Every save slot is in use, progress will not be saved");
+                }
 
-            Some((directory, slot?))
-        });
+                Some((directory, slot?))
+            });
 
         let save_flusher = save_location.as_ref().and_then(|(directory, slot)| {
             let path = save_path(directory, slot);
@@ -149,8 +155,10 @@ impl<P: Platform> FrontendCore<P> {
         let controller = Controller::new(machine.clone(), session.audio_mixer.clone());
         controller.set_speed(session.effective_speed(fast_forward_speed));
 
-        // Make sure the simulation is currently running
-        controller.set_paused(false);
+        if !session.start_paused {
+            // Make sure the simulation is currently running
+            controller.set_paused(false);
+        }
 
         session.machine_context = Some(MachineContext {
             controller,
@@ -196,6 +204,30 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
+    pub fn set_machine_seed(&mut self, session: SessionId, seed: Option<[u8; 32]>) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.machine_seed = seed;
+        }
+    }
+
+    pub fn set_start_paused(&mut self, session: SessionId, paused: bool) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.start_paused = paused;
+        }
+    }
+
+    pub fn set_saves_enabled(&mut self, session: SessionId, enabled: bool) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.saves_enabled = enabled;
+        }
+    }
+
+    pub fn is_initializing_machine(&self, session: SessionId) -> bool {
+        self.sessions.get(&session).is_some_and(|session| {
+            session.machine_initialization.is_some() || session.pending_machine.is_some()
+        })
+    }
+
     pub(super) fn start_machine_initialization(
         &mut self,
         session: SessionId,
@@ -208,6 +240,7 @@ impl<P: Platform> FrontendCore<P> {
         let program_manager = self.program_manager.clone();
         let program_database = self.program_database.clone();
         let machine_factories = self.machine_factory_manager.clone();
+        let seed = session.machine_seed;
 
         session.machine_initialization = Some(spawn(&self.runtime, async move {
             initialize_machine(
@@ -215,6 +248,7 @@ impl<P: Platform> FrontendCore<P> {
                 program_database,
                 machine_factories,
                 roms.await?,
+                seed,
             )
             .await
         }));
@@ -244,6 +278,7 @@ async fn initialize_machine<P: Platform>(
     program_database: Arc<ProgramDatabase>,
     machine_factories: Arc<FactoryManager<P>>,
     roms: Vec<RomId>,
+    seed: Option<[u8; 32]>,
 ) -> Option<SealedMachineBuilder<P>> {
     let mut digests = Vec::with_capacity(roms.len());
 
@@ -291,16 +326,21 @@ async fn initialize_machine<P: Platform>(
         program_specification
     };
 
-    construct_machine(program_manager, machine_factories, specification).await
+    construct_machine(program_manager, machine_factories, specification, seed).await
 }
 
 async fn construct_machine<P: Platform>(
     program_manager: Arc<ProgramManager>,
     machine_factories: Arc<FactoryManager<P>>,
     specification: Manifest,
+    seed: Option<[u8; 32]>,
 ) -> Option<SealedMachineBuilder<P>> {
     let program_id = specification.id.clone();
-    let machine_builder = Machine::build(Some(specification), program_manager);
+    let mut machine_builder = Machine::build(Some(specification), program_manager);
+
+    if let Some(seed) = seed {
+        machine_builder = machine_builder.seed(seed);
+    }
 
     match machine_factories
         .construct_machine(ron::Value::from(()), machine_builder)

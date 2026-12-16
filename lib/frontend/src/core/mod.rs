@@ -389,6 +389,15 @@ impl<P: Platform> FrontendCore<P> {
             .is_some_and(|session| session.fast_forward)
     }
 
+    pub fn set_speed_locked(&mut self, session: SessionId, locked: bool) {
+        let fast_forward_speed = self.environment.simulation.fast_forward_speed;
+
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.speed_locked = locked;
+            session.apply_speed(fast_forward_speed);
+        }
+    }
+
     pub fn set_live_input_target(&mut self, session: SessionId, target: LiveInputTarget) {
         if let Some(session) = self.sessions.get_mut(&session) {
             session.live_input_target = target;

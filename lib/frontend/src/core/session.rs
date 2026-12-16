@@ -63,6 +63,10 @@ pub(super) struct Session<P: Platform> {
     pub live_input_target: LiveInputTarget,
     pub speed: f32,
     pub fast_forward: bool,
+    pub speed_locked: bool,
+    pub start_paused: bool,
+    pub saves_enabled: bool,
+    pub machine_seed: Option<[u8; 32]>,
 }
 
 impl<P: Platform> Session<P> {
@@ -78,11 +82,17 @@ impl<P: Platform> Session<P> {
             live_input_target: LiveInputTarget::default(),
             speed: 1.0,
             fast_forward: false,
+            speed_locked: false,
+            start_paused: false,
+            saves_enabled: true,
+            machine_seed: None,
         }
     }
 
     pub fn effective_speed(&self, fast_forward_speed: f32) -> f32 {
-        if self.fast_forward {
+        if self.speed_locked {
+            1.0
+        } else if self.fast_forward {
             fast_forward_speed
         } else {
             self.speed
