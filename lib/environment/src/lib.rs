@@ -8,8 +8,8 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    graphics::GraphicsSettings, input::HostGamepadConfiguration, profile::ProfileSettings,
-    simulation::SimulationSettings,
+    graphics::GraphicsSettings, input::HostGamepadConfiguration, netplay::NetplaySettings,
+    profile::ProfileSettings, simulation::SimulationSettings,
 };
 
 /// Audio related config types
@@ -18,6 +18,7 @@ pub mod audio;
 pub mod graphics;
 /// Input configuration
 pub mod input;
+pub mod netplay;
 pub mod profile;
 pub mod simulation;
 pub mod slot;
@@ -31,6 +32,7 @@ pub struct Environment {
     pub audio: AudioSettings,
     pub simulation: SimulationSettings,
     pub profile: ProfileSettings,
+    pub netplay: NetplaySettings,
     pub file_browser_home_directory: PathBuf,
     #[config(env = "FLUXEMU_LOG_LOCATION")]
     pub log_location: PathBuf,

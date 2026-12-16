@@ -2303,6 +2303,7 @@ version = "0.0.1"
 dependencies = [
  "confique",
  "fluxemu-graphics",
+ "fluxemu-identity",
  "fluxemu-input",
  "fluxemu-program",
  "fluxemu-runtime",

@@ -11,7 +11,7 @@ use std::{
 use confique::Config;
 use fluxemu_environment::{
     Environment, SlotId, audio::AudioSettings, graphics::GraphicsSettings,
-    profile::ProfileSettings, simulation::SimulationSettings,
+    netplay::NetplaySettings, profile::ProfileSettings, simulation::SimulationSettings,
 };
 use fluxemu_identity::{Avatar, Seed};
 use fluxemu_program::RomStoreSpecification;
@@ -129,6 +129,7 @@ pub fn load_environment() -> Environment {
         audio: AudioSettings::default(),
         simulation: SimulationSettings::default(),
         profile: ProfileSettings::default(),
+        netplay: NetplaySettings::default(),
         file_browser_home_directory: std::env::home_dir().unwrap_or(STORAGE_DIRECTORY.clone()),
         log_location: STORAGE_DIRECTORY.join("log"),
         database_location: STORAGE_DIRECTORY.join("database.redb"),
