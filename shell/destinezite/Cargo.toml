@@ -62,6 +62,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 uuid = { workspace = true }
+zeroize = { workspace = true }
 
 # Webgpu required stuff
 wgpu = { workspace = true, optional = true }
@@ -100,6 +101,12 @@ fluxemu-system-nintendo-nes = {
 fluxemu-system-other-chip8 = {
   workspace = true,
 }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+keyring = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { workspace = true }
 
 [features]
 default = ["ratatui", "webgpu", "windowing"]

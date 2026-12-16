@@ -66,7 +66,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .add_directive("winit=info".parse().unwrap())
             .add_directive("wgpu_hal::vulkan::adapter=warn".parse().unwrap())
             .add_directive("egui_wgpu::renderer=error".parse().unwrap())
-            .add_directive("calloop::loop_logic=error".parse().unwrap()),
+            .add_directive("calloop::loop_logic=error".parse().unwrap())
+            .add_directive("zbus=warn".parse().unwrap()),
     );
 
     let stderr_layer = tracing_subscriber::fmt::layer()
