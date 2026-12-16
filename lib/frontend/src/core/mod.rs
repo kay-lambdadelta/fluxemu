@@ -22,7 +22,7 @@ use tokio::{
 
 use self::{input::HostInputDeviceState, machine::MachineContext, session::Session};
 pub use self::{
-    input::InputRouting,
+    input::{HostInputDeviceView, InputRouting},
     session::{LiveInputChange, LiveInputTarget, SessionId},
 };
 #[cfg(feature = "shader-support")]

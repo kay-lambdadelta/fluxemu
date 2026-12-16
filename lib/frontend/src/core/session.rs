@@ -39,6 +39,14 @@ impl Debug for LiveInputTarget {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(super) enum InputDeviceSelection {
+    #[default]
+    FirstAvailable,
+    Nothing,
+    Device(ResourcePath),
+}
+
 #[derive(Debug, Clone)]
 pub struct LiveInputChange {
     pub timestamp: Period,
@@ -60,6 +68,7 @@ pub(super) struct Session<P: Platform> {
     pub pending_snapshot_stores: Vec<SlotId>,
     pub audio_mixer: Arc<AudioMixer>,
     pub controlling_input_devices: HashMap<HostInputDeviceInstanceId, IndexSet<ResourcePath>>,
+    pub input_device_selection: InputDeviceSelection,
     pub live_input_target: LiveInputTarget,
     pub speed: f32,
     pub fast_forward: bool,
@@ -79,6 +88,7 @@ impl<P: Platform> Session<P> {
             pending_snapshot_stores: Vec::default(),
             audio_mixer,
             controlling_input_devices: HashMap::default(),
+            input_device_selection: InputDeviceSelection::default(),
             live_input_target: LiveInputTarget::default(),
             speed: 1.0,
             fast_forward: false,
@@ -129,6 +139,7 @@ impl<P: Platform> Session<P> {
     pub fn bring_down_machine(&mut self) {
         self.machine_context = None;
         self.controlling_input_devices.clear();
+        self.input_device_selection = InputDeviceSelection::default();
     }
 
     pub fn receive_machine(&mut self, runtime: &Handle) -> bool {

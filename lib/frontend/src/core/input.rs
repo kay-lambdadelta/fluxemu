@@ -5,12 +5,24 @@ use fluxemu_input::{
     DirectionPart, InputId, InputShape, InputState,
     host::{HostInputDeviceInstanceId, HostInputDeviceKind, hotkey::Hotkey},
 };
-use fluxemu_runtime::input::{ErasedGuestInputDevice, ResolvedGuestInput};
+use fluxemu_runtime::{
+    ResourcePath,
+    input::{ErasedGuestInputDevice, ResolvedGuestInput},
+};
 use indexmap::IndexMap;
 use nalgebra::Vector2;
 
-use super::{FrontendCore, FrontendEvent, MachineContext, Session, SessionId};
+use super::{
+    FrontendCore, FrontendEvent, MachineContext, Session, SessionId, session::InputDeviceSelection,
+};
 use crate::Platform;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostInputDeviceView<'a> {
+    pub id: HostInputDeviceInstanceId,
+    pub name: &'a str,
+    pub kind: HostInputDeviceKind,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputRouting {
@@ -389,14 +401,21 @@ impl<P: Platform> FrontendCore<P> {
                 continue;
             };
 
-            let runtime_guard = machine.enter_runtime();
+            let input_device_path = match &session.input_device_selection {
+                InputDeviceSelection::FirstAvailable => {
+                    let runtime_guard = machine.enter_runtime();
+                    runtime_guard.input_devices().keys().min().cloned()
+                }
+                InputDeviceSelection::Nothing => None,
+                InputDeviceSelection::Device(path) => Some(path.clone()),
+            };
 
-            if let Some(input_device_path) = runtime_guard.input_devices().keys().min() {
+            if let Some(input_device_path) = input_device_path {
                 session
                     .controlling_input_devices
                     .entry(id)
                     .or_default()
-                    .insert(input_device_path.clone());
+                    .insert(input_device_path);
             }
         }
 
@@ -410,6 +429,96 @@ impl<P: Platform> FrontendCore<P> {
                 blocked_inputs: HashSet::default(),
             },
         );
+    }
+
+    pub fn host_input_devices(&self) -> impl Iterator<Item = HostInputDeviceView<'_>> {
+        self.host_input_devices
+            .iter()
+            .map(|(&id, state)| HostInputDeviceView {
+                id,
+                name: state.name.as_ref(),
+                kind: state.kind,
+            })
+    }
+
+    pub fn controlling_host_devices<'a>(
+        &'a self,
+        session: SessionId,
+        guest_input: &'a ResourcePath,
+    ) -> impl Iterator<Item = HostInputDeviceView<'a>> {
+        let controlling = self
+            .sessions
+            .get(&session)
+            .map(|session| &session.controlling_input_devices);
+
+        self.host_input_devices
+            .iter()
+            .filter(move |(id, _)| {
+                controlling
+                    .and_then(|map| map.get(*id))
+                    .is_some_and(|devices| devices.contains(guest_input))
+            })
+            .map(|(&id, state)| HostInputDeviceView {
+                id,
+                name: state.name.as_ref(),
+                kind: state.kind,
+            })
+    }
+
+    pub fn controlled_guest_devices(
+        &self,
+        session: SessionId,
+        host_device: HostInputDeviceInstanceId,
+    ) -> impl Iterator<Item = &ResourcePath> {
+        self.sessions
+            .get(&session)
+            .and_then(|session| session.controlling_input_devices.get(&host_device))
+            .into_iter()
+            .flatten()
+    }
+
+    pub fn assign_host_input_device(
+        &mut self,
+        session: SessionId,
+        host_device: HostInputDeviceInstanceId,
+        guest_input_device_path: Option<ResourcePath>,
+    ) {
+        let Some(session) = self.sessions.get_mut(&session) else {
+            return;
+        };
+
+        if let Some(path) = guest_input_device_path {
+            session
+                .controlling_input_devices
+                .insert(host_device, [path].into_iter().collect());
+        } else {
+            session.controlling_input_devices.remove(&host_device);
+        }
+    }
+
+    pub fn control_guest_input_device(
+        &mut self,
+        session: SessionId,
+        guest_input_device_path: Option<ResourcePath>,
+    ) {
+        let Some(session) = self.sessions.get_mut(&session) else {
+            return;
+        };
+
+        session.input_device_selection = match &guest_input_device_path {
+            Some(path) => InputDeviceSelection::Device(path.clone()),
+            None => InputDeviceSelection::Nothing,
+        };
+        session.controlling_input_devices = self
+            .host_input_devices
+            .keys()
+            .map(|host_input_device| {
+                (
+                    *host_input_device,
+                    guest_input_device_path.iter().cloned().collect(),
+                )
+            })
+            .collect();
     }
 
     pub fn unregister_gamepad(&mut self, id: HostInputDeviceInstanceId) {
@@ -472,14 +581,6 @@ impl<P: Platform> FrontendCore<P> {
                 );
             }
         }
-    }
-
-    pub fn host_input_devices(
-        &self,
-    ) -> impl Iterator<Item = (HostInputDeviceInstanceId, &str, HostInputDeviceKind)> {
-        self.host_input_devices
-            .iter()
-            .map(|(id, state)| (*id, state.name.as_ref(), state.kind))
     }
 }
 
