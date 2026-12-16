@@ -14,7 +14,9 @@ pub mod simulation_controller;
 mod snapshot;
 mod spawn;
 
-pub use core::{FrontendCore, FrontendEvent, InputRouting, SessionId};
+pub use core::{
+    FrontendCore, FrontendEvent, InputRouting, LiveInputChange, LiveInputTarget, SessionId,
+};
 
 pub use fluxemu_environment::{SlotId, SlotName, SlotNameError};
 pub use library::{Identification, LibraryEntry};

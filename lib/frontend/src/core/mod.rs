@@ -12,10 +12,7 @@ use fluxemu_graphics::shader::ShaderSource;
 use fluxemu_identity::{Avatar, PlayerName, Profile, ProfileError};
 use fluxemu_input::host::HostInputDeviceInstanceId;
 use fluxemu_program::{ListingProblem, ProgramId, ProgramManager, RomId, RomStoreSpecification};
-use fluxemu_runtime::{
-    machine::{Machine, RuntimeGuard},
-    persistence::SnapshotError,
-};
+use fluxemu_runtime::machine::Machine;
 use indexmap::IndexMap;
 use tokio::{
     runtime::Handle,
@@ -392,6 +389,12 @@ impl<P: Platform> FrontendCore<P> {
             .is_some_and(|session| session.fast_forward)
     }
 
+    pub fn set_live_input_target(&mut self, session: SessionId, target: LiveInputTarget) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.live_input_target = target;
+        }
+    }
+
     pub fn drain_events(&mut self) -> impl Iterator<Item = FrontendEvent> + use<P> {
         std::mem::take(&mut self.events).into_iter()
     }
@@ -415,48 +418,6 @@ impl<P: Platform> FrontendCore<P> {
         if should_refresh_library {
             self.refresh_library();
         }
-    }
-
-    pub fn set_live_input_target(&mut self, session: SessionId, target: LiveInputTarget) {
-        if let Some(session) = self.sessions.get_mut(&session) {
-            session.live_input_target = target;
-        }
-    }
-
-    pub fn drain_live_inputs(&self, session: SessionId) -> Vec<LiveInputChange> {
-        self.sessions
-            .get(&session)
-            .map(|session| std::mem::take(&mut *session.queued_live_inputs.lock().unwrap()))
-            .unwrap_or_default()
-    }
-
-    pub fn resimulate(
-        &self,
-        session: SessionId,
-        snapshot: &[u8],
-        prepare: impl FnOnce(&RuntimeGuard<'_>),
-    ) -> Result<(), SnapshotError> {
-        let (Some(context), Some(session)) =
-            (self.machine_context(session), self.sessions.get(&session))
-        else {
-            return Ok(());
-        };
-
-        let runtime_guard = context.machine.enter_runtime_exclusive();
-        let target = runtime_guard.safe_advance_timestamp();
-
-        runtime_guard.load_snapshot(snapshot, self.environment.check_archive_hashes)?;
-        prepare(&runtime_guard);
-
-        let restored = runtime_guard.safe_advance_timestamp();
-
-        if target > restored {
-            runtime_guard.run(target - restored);
-        }
-
-        session.audio_mixer.discard_machine_samples(&runtime_guard);
-
-        Ok(())
     }
 
     pub fn save_environment(&self) {

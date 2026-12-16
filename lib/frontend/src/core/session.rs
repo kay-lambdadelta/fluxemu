@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    fmt::{self, Debug},
+    sync::Arc,
 };
 
 use fluxemu_environment::SlotId;
@@ -10,6 +11,7 @@ use fluxemu_runtime::{
     ResourcePath,
     graphics::Gpu,
     machine::{RuntimeGuard, builder::SealedMachineBuilder},
+    scheduler::Period,
 };
 use indexmap::IndexSet;
 use ron::value::RawValue;
@@ -21,15 +23,25 @@ use crate::{Platform, audio::mixer::AudioMixer, graphics::GraphicsRuntime};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(u64);
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub enum LiveInputTarget {
     #[default]
     Machine,
-    Queue,
+    Sink(Arc<dyn Fn(LiveInputChange) + Send + Sync>),
+}
+
+impl Debug for LiveInputTarget {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Machine => formatter.write_str("Machine"),
+            Self::Sink(_) => formatter.write_str("Sink"),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct LiveInputChange {
+    pub timestamp: Period,
     pub path: ResourcePath,
     pub inputs: Vec<(Box<RawValue>, InputState)>,
 }
@@ -49,7 +61,6 @@ pub(super) struct Session<P: Platform> {
     pub audio_mixer: Arc<AudioMixer>,
     pub controlling_input_devices: HashMap<HostInputDeviceInstanceId, IndexSet<ResourcePath>>,
     pub live_input_target: LiveInputTarget,
-    pub queued_live_inputs: Mutex<Vec<LiveInputChange>>,
     pub speed: f32,
     pub fast_forward: bool,
 }
@@ -65,7 +76,6 @@ impl<P: Platform> Session<P> {
             audio_mixer,
             controlling_input_devices: HashMap::default(),
             live_input_target: LiveInputTarget::default(),
-            queued_live_inputs: Mutex::default(),
             speed: 1.0,
             fast_forward: false,
         }
@@ -93,20 +103,16 @@ impl<P: Platform> Session<P> {
         path: &ResourcePath,
         inputs: impl IntoIterator<Item = (&'a RawValue, InputState)>,
     ) {
-        match self.live_input_target {
+        match &self.live_input_target {
             LiveInputTarget::Machine => runtime_guard.insert_inputs(path, inputs),
-            LiveInputTarget::Queue => {
-                self.queued_live_inputs
-                    .lock()
-                    .unwrap()
-                    .push(LiveInputChange {
-                        path: path.clone(),
-                        inputs: inputs
-                            .into_iter()
-                            .map(|(input, state)| (input.to_owned(), state))
-                            .collect(),
-                    });
-            }
+            LiveInputTarget::Sink(sink) => sink(LiveInputChange {
+                timestamp: runtime_guard.input_horizon(),
+                path: path.clone(),
+                inputs: inputs
+                    .into_iter()
+                    .map(|(input, state)| (input.to_owned(), state))
+                    .collect(),
+            }),
         }
     }
 

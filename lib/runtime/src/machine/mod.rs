@@ -202,6 +202,10 @@ impl RuntimeGuard<'_> {
         self.runtime.machine().scheduler.safe_advance_timestamp()
     }
 
+    pub fn input_horizon(&self) -> Period {
+        *self.runtime.machine().scheduler.lock_input_horizon()
+    }
+
     /// Retrieves the timestamp that the machine started with
     pub fn start_time(&self) -> Period {
         self.runtime.machine().scheduler.start_time()
