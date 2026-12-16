@@ -9,14 +9,17 @@ use fluxemu_environment::Environment;
 #[cfg(feature = "shader-support")]
 use fluxemu_graphics::api::GraphicsApi;
 use fluxemu_graphics::shader::ShaderSource;
-use fluxemu_identity::{Avatar, PlayerName, Profile, ProfileError};
+use fluxemu_identity::{Avatar, Identity, PlayerName, Profile, ProfileError, Seed};
 use fluxemu_input::host::HostInputDeviceInstanceId;
 use fluxemu_program::{ListingProblem, ProgramId, ProgramManager, RomId, RomStoreSpecification};
 use fluxemu_runtime::machine::Machine;
 use indexmap::IndexMap;
 use tokio::{
     runtime::Handle,
-    sync::mpsc::{UnboundedReceiver, error::TryRecvError, unbounded_channel},
+    sync::{
+        OnceCell,
+        mpsc::{UnboundedReceiver, error::TryRecvError, unbounded_channel},
+    },
     task::JoinHandle,
 };
 
@@ -73,6 +76,7 @@ pub struct FrontendCore<P: Platform> {
     #[cfg(feature = "shader-support")]
     shader_scan: Option<JoinHandle<ShaderScan>>,
     environment: Environment,
+    identity: Arc<OnceCell<Arc<Identity>>>,
     avatar: Option<Avatar>,
 }
 
@@ -116,6 +120,7 @@ impl<P: Platform> FrontendCore<P> {
             #[cfg(feature = "shader-support")]
             shader_scan: None,
             environment,
+            identity: Arc::new(OnceCell::new()),
             avatar: P::load_avatar().unwrap_or_else(|error| {
                 tracing::error!("Could not load the profile picture: {}", error);
 
@@ -127,6 +132,37 @@ impl<P: Platform> FrontendCore<P> {
         core.refresh_library();
 
         core
+    }
+
+    pub fn load_identity(&self) -> impl Future<Output = Arc<Identity>> + Send + 'static {
+        let cell = self.identity.clone();
+        #[cfg(not(target_family = "wasm"))]
+        let runtime = self.runtime.clone();
+
+        async move {
+            let loaded = cell
+                .get_or_try_init(|| async move {
+                    let result = cfg_select! {
+                        target_family = "wasm" => P::load_identity().await,
+                        _ => runtime
+                            .spawn(P::load_identity())
+                            .await
+                            .unwrap_or_else(|error| Err(Box::new(error))),
+                    };
+
+                    result.map(|seed| Arc::new(Identity::from_seed(&seed)))
+                })
+                .await;
+
+            match loaded {
+                Ok(identity) => identity.clone(),
+                Err(error) => {
+                    tracing::error!("Could not load the player identity: {}", error);
+
+                    Arc::new(Identity::from_seed(&Seed::generate()))
+                }
+            }
+        }
     }
 
     pub fn profile(&self) -> Profile {

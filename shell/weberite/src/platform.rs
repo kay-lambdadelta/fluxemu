@@ -2,7 +2,7 @@ use std::{fmt::Debug, marker::PhantomData};
 
 use fluxemu_environment::Environment;
 use fluxemu_frontend::graphics::GraphicsRuntime;
-use fluxemu_identity::Avatar;
+use fluxemu_identity::{Avatar, Seed};
 
 use crate::runtime::AudioRuntime;
 
@@ -49,5 +49,11 @@ impl<R: GraphicsRuntime> fluxemu_frontend::Platform for Platform<R> {
         avatar: Option<&Avatar>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Ok(fluxemu_paths::save_avatar(avatar)?)
+    }
+
+    async fn load_identity() -> Result<Seed, Box<dyn std::error::Error + Send + Sync>> {
+        tokio::task::spawn_blocking(|| Ok(fluxemu_paths::load_identity()?))
+            .await
+            .unwrap()
     }
 }
