@@ -2,7 +2,6 @@ use std::{
     collections::BTreeMap,
     fs::{OpenOptions, create_dir_all},
     io::{self, ErrorKind, Write},
-    num::Wrapping,
     ops::Deref,
     path::PathBuf,
     sync::LazyLock,
@@ -11,8 +10,8 @@ use std::{
 
 use confique::Config;
 use fluxemu_environment::{
-    Environment, audio::AudioSettings, graphics::GraphicsSettings, profile::ProfileSettings,
-    simulation::SimulationSettings,
+    Environment, SlotId, audio::AudioSettings, graphics::GraphicsSettings,
+    profile::ProfileSettings, simulation::SimulationSettings,
 };
 use fluxemu_identity::{Avatar, Seed};
 use fluxemu_program::RomStoreSpecification;
@@ -141,7 +140,7 @@ pub fn load_environment() -> Environment {
             "default".to_string(),
             RomStoreSpecification::filesystem(STORAGE_DIRECTORY.join("roms")),
         )]),
-        active_snapshot_slot: Wrapping(0),
+        active_snapshot_slot: SlotId::default(),
         check_archive_hashes: true,
         save_flush_interval: Duration::from_secs(30),
         snapshot_screenshots: true,

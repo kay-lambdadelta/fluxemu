@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use fluxemu_environment::SlotId;
 use fluxemu_graphics::api::GraphicsApi;
 use fluxemu_input::{InputState, host::HostInputDeviceInstanceId};
 use fluxemu_runtime::{
@@ -44,7 +45,7 @@ pub(super) struct Session<P: Platform> {
     pub pending_machine: Option<SealedMachineBuilder<P>>,
     pub machine_initialization: Option<JoinHandle<Option<SealedMachineBuilder<P>>>>,
     pub refresh_library_after_initialization: bool,
-    pub pending_snapshot_stores: Vec<u16>,
+    pub pending_snapshot_stores: Vec<SlotId>,
     pub audio_mixer: Arc<AudioMixer>,
     pub controlling_input_devices: HashMap<HostInputDeviceInstanceId, IndexSet<ResourcePath>>,
     pub live_input_target: LiveInputTarget,

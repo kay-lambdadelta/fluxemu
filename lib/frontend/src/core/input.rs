@@ -63,9 +63,12 @@ impl<P: Platform> FrontendCore<P> {
         }
 
         match deferred_hotkey {
-            Some(Hotkey::LoadSnapshot) => self.load_snapshot(session, self.active_snapshot_slot()),
+            Some(Hotkey::LoadSnapshot) => {
+                let slot = self.active_snapshot_slot().clone();
+                self.load_snapshot(session, &slot);
+            }
             Some(Hotkey::StoreSnapshot) => {
-                let slot = self.active_snapshot_slot();
+                let slot = self.active_snapshot_slot().clone();
 
                 if let Some(session) = self.sessions.get_mut(&session) {
                     session.pending_snapshot_stores.push(slot);
@@ -163,7 +166,8 @@ impl<P: Platform> FrontendCore<P> {
                             *deferred_hotkey = Some(*hotkey_action);
                         }
                         Hotkey::IncrementSnapshotCounter => {
-                            self.environment.active_snapshot_slot += 1;
+                            self.environment.active_snapshot_slot =
+                                self.environment.active_snapshot_slot.increment_counter();
 
                             tracing::info!(
                                 "Active snapshot slot is now {}",
@@ -171,7 +175,8 @@ impl<P: Platform> FrontendCore<P> {
                             );
                         }
                         Hotkey::DecrementSnapshotCounter => {
-                            self.environment.active_snapshot_slot -= 1;
+                            self.environment.active_snapshot_slot =
+                                self.environment.active_snapshot_slot.decrement_counter();
 
                             tracing::info!(
                                 "Current snapshot slot is now {}",

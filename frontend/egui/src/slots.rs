@@ -8,7 +8,7 @@ use egui::{
     Align, Button, Color32, ColorImage, CornerRadius, Image, Layout, Rect, ScrollArea, Sense,
     TextEdit, TextStyle, TextWrapMode, TextureHandle, TextureOptions, Ui, vec2,
 };
-use fluxemu_frontend::{Platform, SlotInfo, SlotKind, SlotMetadata};
+use fluxemu_frontend::{Platform, SlotId, SlotInfo, SlotKind, SlotMetadata};
 use fluxemu_runtime::machine::Machine;
 use jiff::{Timestamp, tz::TimeZone};
 use nalgebra::Vector2;
@@ -26,7 +26,7 @@ const DETAIL_IMAGE_WIDTH_FRACTION: f32 = 0.6;
 
 #[derive(Debug)]
 struct Detail {
-    slot: u16,
+    slot: SlotId,
     name: String,
     notes: String,
     multiline_name: bool,
@@ -37,19 +37,19 @@ struct Detail {
 pub struct SlotList {
     slots: Vec<SlotInfo>,
     last_refresh: Option<Instant>,
-    thumbnails: HashMap<(u16, SystemTime), Option<TextureHandle>>,
+    thumbnails: HashMap<(SlotId, SystemTime), Option<TextureHandle>>,
     detail: Option<Detail>,
-    pending_delete: Option<u16>,
+    pending_delete: Option<SlotId>,
 }
 
 enum Action {
     New,
-    Store(u16),
-    Load(u16),
-    Activate(u16),
-    UseSave(u16),
-    Delete(u16),
-    OpenDetail(u16),
+    Store(SlotId),
+    Load(SlotId),
+    Activate(SlotId),
+    UseSave(SlotId),
+    Delete(SlotId),
+    OpenDetail(SlotId),
     SaveDetail,
     CloseDetail,
     UndoLoad,
@@ -68,18 +68,22 @@ fn format_time(time: SystemTime) -> String {
     )
 }
 
-fn slot_label(info: &SlotInfo) -> String {
-    let name = info
-        .metadata
-        .display_name()
-        .map_or_else(|| t!("slots.unnamed").into_owned(), str::to_owned);
+fn slot_badge(slot: &SlotId) -> String {
+    match slot {
+        SlotId::Numeric(number) => format!("{} {number}", t!("slots.slot")),
+        SlotId::Named(name) => name.to_string(),
+    }
+}
 
-    format!(
-        "{name}\n{} {} - {}",
-        t!("slots.slot"),
-        info.slot,
-        format_time(info.modified)
-    )
+fn slot_label(info: &SlotInfo) -> String {
+    let badge = slot_badge(&info.slot);
+    let time = format_time(info.modified);
+
+    match (info.metadata.display_name(), &info.slot) {
+        (Some(name), _) => format!("{name}\n{badge} - {time}"),
+        (None, SlotId::Numeric(_)) => format!("{}\n{badge} - {time}", t!("slots.unnamed")),
+        (None, SlotId::Named(_)) => format!("{badge}\n{time}"),
+    }
 }
 
 fn optional_text(text: &str) -> Option<String> {
@@ -123,7 +127,7 @@ impl<P: Platform> Frontend<P> {
     }
 
     fn thumbnail(&mut self, ui: &Ui, info: &SlotInfo) -> Option<TextureHandle> {
-        let key = (info.slot, info.modified);
+        let key = (info.slot.clone(), info.modified);
 
         if let Some(thumbnail) = self.snapshot_slots.thumbnails.get(&key) {
             return thumbnail.clone();
@@ -131,7 +135,7 @@ impl<P: Platform> Frontend<P> {
 
         let thumbnail = self
             .core
-            .slot_screenshot(self.session, info.slot)
+            .slot_screenshot(self.session, &info.slot)
             .map(|screenshot| {
                 let pixels: Vec<_> = screenshot
                     .iter_pixels()
@@ -146,7 +150,7 @@ impl<P: Platform> Frontend<P> {
                     .collect();
 
                 ui.ctx().load_texture(
-                    format!("snapshot-{}", info.slot),
+                    format!("snapshot-{}-{}", info.slot.subdirectory(), info.slot),
                     ColorImage::new([screenshot.width(), screenshot.height()], pixels),
                     TextureOptions::NEAREST,
                 )
@@ -207,7 +211,7 @@ impl<P: Platform> Frontend<P> {
         ui: &mut Ui,
         kind: SlotKind,
         info: &SlotInfo,
-        active_slot: u16,
+        active_slot: &SlotId,
         actions: &mut Vec<Action>,
     ) {
         ui.horizontal_top(|ui| {
@@ -219,9 +223,9 @@ impl<P: Platform> Frontend<P> {
                 actions.push(Action::CloseDetail);
             }
 
-            self.show_detail_actions(ui, kind, info, info.slot == active_slot, actions);
+            self.show_detail_actions(ui, kind, info, info.slot == *active_slot, actions);
 
-            ui.label(format!("{} {}", t!("slots.slot"), info.slot));
+            ui.label(slot_badge(&info.slot));
             ui.weak(format_time(info.modified));
         });
 
@@ -252,14 +256,14 @@ impl<P: Platform> Frontend<P> {
         is_active: bool,
         actions: &mut Vec<Action>,
     ) {
-        let slot = info.slot;
+        let slot = &info.slot;
         let list = self.slot_list(kind);
 
-        if list.pending_delete == Some(slot) {
+        if list.pending_delete.as_ref() == Some(slot) {
             ui.label(t!("slots.delete_prompt"));
 
             if ui.button(t!("slots.delete")).clicked() {
-                actions.push(Action::Delete(slot));
+                actions.push(Action::Delete(slot.clone()));
             }
 
             if ui.button(t!("slots.cancel")).clicked() {
@@ -272,20 +276,20 @@ impl<P: Platform> Frontend<P> {
         match kind {
             SlotKind::Snapshot => {
                 if ui.button(t!("slots.load")).clicked() {
-                    actions.push(Action::Load(slot));
+                    actions.push(Action::Load(slot.clone()));
                 }
 
                 if ui.button(t!("slots.overwrite")).clicked() {
-                    actions.push(Action::Store(slot));
+                    actions.push(Action::Store(slot.clone()));
                 }
 
                 if !is_active && ui.button(t!("slots.make_active")).clicked() {
-                    actions.push(Action::Activate(slot));
+                    actions.push(Action::Activate(slot.clone()));
                 }
             }
             SlotKind::Save => {
                 if !is_active && ui.button(t!("slots.use_save")).clicked() {
-                    actions.push(Action::UseSave(slot));
+                    actions.push(Action::UseSave(slot.clone()));
                 }
             }
         }
@@ -296,7 +300,7 @@ impl<P: Platform> Frontend<P> {
             .add_enabled(can_delete, Button::new(t!("slots.delete")))
             .clicked()
         {
-            list.pending_delete = Some(slot);
+            list.pending_delete = Some(slot.clone());
         }
     }
 
@@ -305,10 +309,10 @@ impl<P: Platform> Frontend<P> {
         ui: &mut Ui,
         kind: SlotKind,
         info: &SlotInfo,
-        active_slot: u16,
+        active_slot: &SlotId,
         actions: &mut Vec<Action>,
     ) {
-        let is_active = info.slot == active_slot;
+        let is_active = info.slot == *active_slot;
         let label = slot_label(info);
 
         let thumbnail_size = vec2(THUMBNAIL_SIZE.x, THUMBNAIL_SIZE.y);
@@ -339,7 +343,7 @@ impl<P: Platform> Frontend<P> {
         }
 
         if ui.add(button).clicked() {
-            actions.push(Action::OpenDetail(info.slot));
+            actions.push(Action::OpenDetail(info.slot.clone()));
         }
     }
 
@@ -395,7 +399,7 @@ impl<P: Platform> Frontend<P> {
                     match kind {
                         SlotKind::Save => self.core.use_save_slot(self.session, slot),
                         SlotKind::Snapshot => {
-                            self.core.set_active_snapshot_slot(slot);
+                            self.core.set_active_snapshot_slot(slot.clone());
                             self.core
                                 .store_snapshot(self.session, slot, graphics_runtime);
                         }
@@ -405,11 +409,11 @@ impl<P: Platform> Frontend<P> {
             Action::Store(slot) => self
                 .core
                 .store_snapshot(self.session, slot, graphics_runtime),
-            Action::Load(slot) => self.core.load_snapshot(self.session, slot),
+            Action::Load(slot) => self.core.load_snapshot(self.session, &slot),
             Action::Activate(slot) => self.core.set_active_snapshot_slot(slot),
             Action::UseSave(slot) => self.core.use_save_slot(self.session, slot),
             Action::Delete(slot) => {
-                self.core.delete_slot(self.session, kind, slot);
+                self.core.delete_slot(self.session, kind, &slot);
                 self.slot_list(kind).pending_delete = None;
             }
             Action::OpenDetail(slot) => {
@@ -435,7 +439,7 @@ impl<P: Platform> Frontend<P> {
                     self.core.set_slot_metadata(
                         self.session,
                         kind,
-                        detail.slot,
+                        &detail.slot,
                         &SlotMetadata {
                             name: optional_text(&detail.name),
                             notes: optional_text(&detail.notes),
@@ -465,7 +469,7 @@ impl<P: Platform> Frontend<P> {
 
         let active_slot = match kind {
             SlotKind::Save => self.core.active_save_slot(self.session),
-            SlotKind::Snapshot => self.core.active_snapshot_slot(),
+            SlotKind::Snapshot => self.core.active_snapshot_slot().clone(),
         };
 
         let slots = self.slot_list(kind).slots.clone();
@@ -479,7 +483,7 @@ impl<P: Platform> Frontend<P> {
             .and_then(|detail| slots.iter().find(|info| info.slot == detail.slot));
 
         if let Some(info) = detail_info {
-            self.show_detail(ui, kind, info, active_slot, &mut actions);
+            self.show_detail(ui, kind, info, &active_slot, &mut actions);
         } else {
             self.show_slot_toolbar(ui, kind, &mut actions);
 
@@ -492,7 +496,7 @@ impl<P: Platform> Frontend<P> {
                         }
 
                         for info in &slots {
-                            self.show_slot(ui, kind, info, active_slot, &mut actions);
+                            self.show_slot(ui, kind, info, &active_slot, &mut actions);
                         }
                     },
                 );

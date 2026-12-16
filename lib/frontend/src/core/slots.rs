@@ -1,9 +1,9 @@
 use std::{
     collections::BTreeSet,
-    num::Wrapping,
     path::{Path, PathBuf},
 };
 
+use fluxemu_environment::SlotId;
 use fluxemu_graphics::texture::{Dynamic, Nearest, OwnedTexture};
 use fluxemu_program::ProgramId;
 use palette::{Srgba, named::BLACK};
@@ -52,7 +52,7 @@ impl<P: Platform> FrontendCore<P> {
         &self,
         session: SessionId,
         program: &ProgramId,
-    ) -> BTreeSet<u16> {
+    ) -> BTreeSet<SlotId> {
         self.sessions
             .iter()
             .filter(|(id, _)| **id != session)
@@ -63,7 +63,7 @@ impl<P: Platform> FrontendCore<P> {
                     .program_specification()
                     .is_some_and(|specification| specification.id == *program)
             })
-            .filter_map(|context| context.save_slot)
+            .filter_map(|context| context.save_slot.clone())
             .collect()
     }
 
@@ -72,24 +72,24 @@ impl<P: Platform> FrontendCore<P> {
         session: SessionId,
         program: &ProgramId,
         directory: &Path,
-    ) -> Option<u16> {
+    ) -> Option<SlotId> {
         let claimed = self.save_slots_claimed_elsewhere(session, program);
 
         std::iter::once(active_save_slot(directory))
-            .chain(0..=u16::MAX)
+            .chain((0..=u16::MAX).map(SlotId::Numeric))
             .find(|slot| !claimed.contains(slot))
     }
 
-    fn is_save_slot_claimed_elsewhere(&self, session: SessionId, slot: u16) -> bool {
+    fn is_save_slot_claimed_elsewhere(&self, session: SessionId, slot: &SlotId) -> bool {
         self.machine(session)
             .and_then(|machine| machine.program_specification())
             .is_some_and(|specification| {
                 self.save_slots_claimed_elsewhere(session, &specification.id)
-                    .contains(&slot)
+                    .contains(slot)
             })
     }
 
-    pub fn slot_metadata(&self, session: SessionId, kind: SlotKind, slot: u16) -> SlotMetadata {
+    pub fn slot_metadata(&self, session: SessionId, kind: SlotKind, slot: &SlotId) -> SlotMetadata {
         self.slot_directory(session, kind)
             .map(|directory| read_metadata(&directory, slot))
             .unwrap_or_default()
@@ -99,7 +99,7 @@ impl<P: Platform> FrontendCore<P> {
         &self,
         session: SessionId,
         kind: SlotKind,
-        slot: u16,
+        slot: &SlotId,
         metadata: &SlotMetadata,
     ) {
         let Some(directory) = self.slot_directory(session, kind) else {
@@ -111,13 +111,13 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn delete_slot(&self, session: SessionId, kind: SlotKind, slot: u16) {
+    pub fn delete_slot(&self, session: SessionId, kind: SlotKind, slot: &SlotId) {
         let Some(directory) = self.slot_directory(session, kind) else {
             return;
         };
 
         if kind == SlotKind::Save
-            && (slot == self.active_save_slot(session)
+            && (*slot == self.active_save_slot(session)
                 || self.is_save_slot_claimed_elsewhere(session, slot))
         {
             tracing::warn!("Cannot delete the save slot currently in use");
@@ -136,7 +136,7 @@ impl<P: Platform> FrontendCore<P> {
             .unwrap_or_default()
     }
 
-    pub fn next_free_slot(&self, session: SessionId, kind: SlotKind) -> Option<u16> {
+    pub fn next_free_slot(&self, session: SessionId, kind: SlotKind) -> Option<SlotId> {
         let claimed = match kind {
             SlotKind::Save => {
                 let specification = self.machine(session)?.program_specification()?;
@@ -152,23 +152,23 @@ impl<P: Platform> FrontendCore<P> {
     pub fn slot_screenshot(
         &self,
         session: SessionId,
-        slot: u16,
+        slot: &SlotId,
     ) -> Option<OwnedTexture<Srgba<u8>>> {
         snapshot::read_screenshot(&self.slot_directory(session, SlotKind::Snapshot)?, slot)
     }
 
-    pub fn active_snapshot_slot(&self) -> u16 {
-        self.environment.active_snapshot_slot.0
+    pub fn active_snapshot_slot(&self) -> &SlotId {
+        &self.environment.active_snapshot_slot
     }
 
-    pub fn set_active_snapshot_slot(&mut self, slot: u16) {
-        self.environment.active_snapshot_slot = Wrapping(slot);
+    pub fn set_active_snapshot_slot(&mut self, slot: SlotId) {
+        self.environment.active_snapshot_slot = slot;
     }
 
     pub fn store_snapshot(
         &self,
         session: SessionId,
-        slot: u16,
+        slot: SlotId,
         graphics_runtime: &P::GraphicsRuntime,
     ) {
         let (Some(context), Some(directory)) = (
@@ -235,7 +235,7 @@ impl<P: Platform> FrontendCore<P> {
         loaded
     }
 
-    pub fn load_snapshot(&self, session: SessionId, slot: u16) {
+    pub fn load_snapshot(&self, session: SessionId, slot: &SlotId) {
         if self.load_snapshot_file(session, |directory| {
             snapshot::snapshot_path(directory, slot)
         }) {
@@ -271,18 +271,18 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
-    pub fn active_save_slot(&self, session: SessionId) -> u16 {
+    pub fn active_save_slot(&self, session: SessionId) -> SlotId {
         self.machine_context(session)
-            .and_then(|context| context.save_slot)
+            .and_then(|context| context.save_slot.clone())
             .unwrap_or_default()
     }
 
-    pub fn use_save_slot(&mut self, session: SessionId, slot: u16) {
+    pub fn use_save_slot(&mut self, session: SessionId, slot: SlotId) {
         let Some(directory) = self.slot_directory(session, SlotKind::Save) else {
             return;
         };
 
-        if self.is_save_slot_claimed_elsewhere(session, slot) {
+        if self.is_save_slot_claimed_elsewhere(session, &slot) {
             tracing::error!("Save slot {} is already in use", slot);
 
             return;
@@ -301,7 +301,7 @@ impl<P: Platform> FrontendCore<P> {
             .map(|file_match| file_match.rom_id)
             .collect();
 
-        if let Err(error) = set_active_save_slot(&directory, slot) {
+        if let Err(error) = set_active_save_slot(&directory, &slot) {
             tracing::error!("Could not switch save slot: {}", error);
 
             return;

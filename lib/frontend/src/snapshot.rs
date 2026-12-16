@@ -1,23 +1,30 @@
 use std::{
-    io::ErrorKind,
+    io::{Error, ErrorKind},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use fluxemu_environment::SlotId;
 use fluxemu_graphics::texture::OwnedTexture;
 use fluxemu_runtime::machine::{ExclusiveRuntimeGuard, Machine};
 use image::{ExtendedColorType, ImageFormat, codecs::webp::WebPEncoder};
 use palette::Srgba;
+use serde::{Deserialize, Serialize};
 use tokio::{runtime::Handle, task::JoinHandle};
 
-use crate::{audio::mixer::AudioMixer, save::write_atomically};
+use crate::{audio::mixer::AudioMixer, metadata::slot_file_path, save::write_atomically};
 
 const UNDO_LOAD_FILE: &str = "undo-load.snapshot";
 const UNDO_STORE_FILE: &str = "undo-save.snapshot";
 const UNDO_STORE_SLOT_FILE: &str = "undo-save.slot";
 
-pub(crate) fn snapshot_path(directory: &Path, slot: u16) -> PathBuf {
-    directory.join(format!("{slot}.snapshot"))
+#[derive(Debug, Serialize, Deserialize)]
+struct UndoSlot {
+    slot: SlotId,
+}
+
+pub(crate) fn snapshot_path(directory: &Path, slot: &SlotId) -> PathBuf {
+    slot_file_path(directory, slot, "snapshot")
 }
 
 pub(crate) fn undo_load_path(directory: &Path) -> PathBuf {
@@ -40,7 +47,7 @@ fn encode_screenshot(screenshot: &OwnedTexture<Srgba<u8>>) -> Option<Vec<u8>> {
     Some(output)
 }
 
-pub(crate) fn read_screenshot(directory: &Path, slot: u16) -> Option<OwnedTexture<Srgba<u8>>> {
+pub(crate) fn read_screenshot(directory: &Path, slot: &SlotId) -> Option<OwnedTexture<Srgba<u8>>> {
     let bytes = std::fs::read(snapshot_path(directory, slot).with_extension("webp")).ok()?;
 
     let image = image::load_from_memory_with_format(&bytes, ImageFormat::WebP)
@@ -77,7 +84,7 @@ fn write_screenshot(path: &Path, screenshot: Option<OwnedTexture<Srgba<u8>>>) {
     }
 }
 
-fn back_up_slot(directory: &Path, slot: u16) -> std::io::Result<()> {
+fn back_up_slot(directory: &Path, slot: &SlotId) -> std::io::Result<()> {
     let path = snapshot_path(directory, slot);
 
     if !path.exists() {
@@ -95,16 +102,16 @@ fn back_up_slot(directory: &Path, slot: u16) -> std::io::Result<()> {
         std::fs::rename(image, backup.with_extension("webp"))?;
     }
 
-    write_atomically(
-        &directory.join(UNDO_STORE_SLOT_FILE),
-        slot.to_string().as_bytes(),
-    )
+    let contents = toml::to_string(&UndoSlot { slot: slot.clone() })
+        .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+
+    write_atomically(&directory.join(UNDO_STORE_SLOT_FILE), contents.as_bytes())
 }
 
 pub(crate) fn store_snapshot(
     machine: &Arc<Machine>,
     directory: PathBuf,
-    slot: u16,
+    slot: SlotId,
     runtime: &Handle,
     capture_screenshot: impl FnOnce(&ExclusiveRuntimeGuard<'_>) -> Option<OwnedTexture<Srgba<u8>>>,
 ) -> Option<JoinHandle<()>> {
@@ -123,7 +130,7 @@ pub(crate) fn store_snapshot(
     drop(guard);
 
     Some(runtime.spawn_blocking(move || {
-        let path = snapshot_path(&directory, slot);
+        let path = snapshot_path(&directory, &slot);
 
         if let Some(parent) = path.parent()
             && let Err(error) = std::fs::create_dir_all(parent)
@@ -133,7 +140,7 @@ pub(crate) fn store_snapshot(
             return;
         }
 
-        if let Err(error) = back_up_slot(&directory, slot) {
+        if let Err(error) = back_up_slot(&directory, &slot) {
             tracing::error!("Could not back up slot {}: {}", slot, error);
 
             return;
@@ -221,18 +228,22 @@ pub(crate) fn can_undo_store(directory: &Path) -> bool {
     directory.join(UNDO_STORE_SLOT_FILE).exists()
 }
 
-pub(crate) fn undo_store(directory: &Path) -> std::io::Result<Option<u16>> {
-    let slot = match std::fs::read_to_string(directory.join(UNDO_STORE_SLOT_FILE)) {
-        Ok(slot) => slot,
+pub(crate) fn undo_store(directory: &Path) -> std::io::Result<Option<SlotId>> {
+    let contents = match std::fs::read_to_string(directory.join(UNDO_STORE_SLOT_FILE)) {
+        Ok(contents) => contents,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
 
-    let Ok(slot) = slot.trim().parse() else {
+    let Ok(UndoSlot { slot }) = toml::from_str(&contents) else {
         return Ok(None);
     };
 
-    let path = snapshot_path(directory, slot);
+    let path = snapshot_path(directory, &slot);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
     let backup = directory.join(UNDO_STORE_FILE);
 
     swap_files(&path, &backup)?;

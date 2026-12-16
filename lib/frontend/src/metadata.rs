@@ -6,6 +6,10 @@ use std::{
     time::SystemTime,
 };
 
+use fluxemu_environment::{
+    SlotId, SlotName,
+    slot::{NAMED_SUBDIRECTORY, NUMERIC_SUBDIRECTORY},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::save::write_atomically;
@@ -28,7 +32,7 @@ pub struct SlotMetadata {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotInfo {
-    pub slot: u16,
+    pub slot: SlotId,
     pub metadata: SlotMetadata,
     pub modified: SystemTime,
 }
@@ -52,11 +56,15 @@ impl SlotMetadata {
     }
 }
 
-fn metadata_path(directory: &Path, slot: u16) -> PathBuf {
-    directory.join(format!("{slot}.toml"))
+pub(crate) fn slot_file_path(directory: &Path, slot: &SlotId, extension: &str) -> PathBuf {
+    directory.join(slot.relative_path(extension))
 }
 
-pub(crate) fn read_metadata(directory: &Path, slot: u16) -> SlotMetadata {
+fn metadata_path(directory: &Path, slot: &SlotId) -> PathBuf {
+    slot_file_path(directory, slot, "toml")
+}
+
+pub(crate) fn read_metadata(directory: &Path, slot: &SlotId) -> SlotMetadata {
     let path = metadata_path(directory, slot);
 
     let contents = match std::fs::read_to_string(&path) {
@@ -85,7 +93,7 @@ pub(crate) fn read_metadata(directory: &Path, slot: u16) -> SlotMetadata {
 
 pub(crate) fn write_metadata(
     directory: &Path,
-    slot: u16,
+    slot: &SlotId,
     metadata: &SlotMetadata,
 ) -> std::io::Result<()> {
     let contents =
@@ -94,31 +102,69 @@ pub(crate) fn write_metadata(
     write_atomically(&metadata_path(directory, slot), contents.as_bytes())
 }
 
-pub(crate) fn list_slots(directory: &Path, kind: SlotKind) -> Vec<SlotInfo> {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return Vec::new();
+fn collect_subdirectory_slots(
+    directory: &Path,
+    subdirectory: &str,
+    kind: SlotKind,
+    parse: impl Fn(&str) -> Option<SlotId>,
+    slots: &mut Vec<SlotInfo>,
+) {
+    let Ok(entries) = std::fs::read_dir(directory.join(subdirectory)) else {
+        return;
     };
 
-    let mut slots: Vec<_> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
+    for entry in entries.flatten() {
+        let path = entry.path();
 
-            if path.extension()?.to_str()? != kind.extension() {
-                return None;
-            }
+        if path.extension().and_then(|extension| extension.to_str()) != Some(kind.extension()) {
+            continue;
+        }
 
-            let slot = path.file_stem()?.to_str()?.parse().ok()?;
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
 
-            Some(SlotInfo {
-                slot,
-                metadata: read_metadata(directory, slot),
-                modified: entry.metadata().ok()?.modified().ok()?,
-            })
-        })
-        .collect();
+        let Some(slot) = parse(stem) else {
+            continue;
+        };
 
-    slots.sort_unstable_by_key(|info| (Reverse(info.modified), info.slot));
+        let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else {
+            continue;
+        };
+
+        let metadata = read_metadata(directory, &slot);
+
+        slots.push(SlotInfo {
+            slot,
+            metadata,
+            modified,
+        });
+    }
+}
+
+pub(crate) fn list_slots(directory: &Path, kind: SlotKind) -> Vec<SlotInfo> {
+    let mut slots = Vec::new();
+
+    collect_subdirectory_slots(
+        directory,
+        NUMERIC_SUBDIRECTORY,
+        kind,
+        |stem| stem.parse().ok().map(SlotId::Numeric),
+        &mut slots,
+    );
+    collect_subdirectory_slots(
+        directory,
+        NAMED_SUBDIRECTORY,
+        kind,
+        |stem| SlotName::new(stem).ok().map(SlotId::Named),
+        &mut slots,
+    );
+
+    slots.sort_unstable_by(|left, right| {
+        Reverse(left.modified)
+            .cmp(&Reverse(right.modified))
+            .then_with(|| left.slot.cmp(&right.slot))
+    });
 
     slots
 }
@@ -126,19 +172,21 @@ pub(crate) fn list_slots(directory: &Path, kind: SlotKind) -> Vec<SlotInfo> {
 pub(crate) fn next_free_slot(
     directory: &Path,
     kind: SlotKind,
-    claimed: &BTreeSet<u16>,
-) -> Option<u16> {
+    claimed: &BTreeSet<SlotId>,
+) -> Option<SlotId> {
     let used: BTreeSet<_> = list_slots(directory, kind)
         .into_iter()
         .map(|info| info.slot)
         .collect();
 
-    (0..=u16::MAX).find(|slot| !used.contains(slot) && !claimed.contains(slot))
+    (0..=u16::MAX)
+        .map(SlotId::Numeric)
+        .find(|slot| !used.contains(slot) && !claimed.contains(slot))
 }
 
-pub(crate) fn delete_slot(directory: &Path, slot: u16) -> std::io::Result<()> {
+pub(crate) fn delete_slot(directory: &Path, slot: &SlotId) -> std::io::Result<()> {
     for extension in SLOT_FILE_EXTENSIONS {
-        match std::fs::remove_file(directory.join(format!("{slot}.{extension}"))) {
+        match std::fs::remove_file(slot_file_path(directory, slot, extension)) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),

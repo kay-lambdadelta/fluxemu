@@ -10,9 +10,12 @@ use std::{
     time::Duration,
 };
 
+use fluxemu_environment::SlotId;
 use fluxemu_program::ProgramId;
 use fluxemu_runtime::machine::Machine;
 use serde::{Deserialize, Serialize};
+
+use crate::metadata::slot_file_path;
 
 const ACTIVE_SLOT_FILE: &str = "active.toml";
 
@@ -22,25 +25,25 @@ pub(crate) fn program_directory(root: &Path, id: &ProgramId) -> PathBuf {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ActiveSlot {
-    slot: u16,
+    slot: SlotId,
 }
 
-pub(crate) fn active_save_slot(directory: &Path) -> u16 {
+pub(crate) fn active_save_slot(directory: &Path) -> SlotId {
     std::fs::read_to_string(directory.join(ACTIVE_SLOT_FILE))
         .ok()
         .and_then(|contents| toml::from_str::<ActiveSlot>(&contents).ok())
-        .map_or(0, |active| active.slot)
+        .map_or_else(SlotId::default, |active| active.slot)
 }
 
-pub(crate) fn set_active_save_slot(directory: &Path, slot: u16) -> std::io::Result<()> {
-    let contents = toml::to_string(&ActiveSlot { slot })
+pub(crate) fn set_active_save_slot(directory: &Path, slot: &SlotId) -> std::io::Result<()> {
+    let contents = toml::to_string(&ActiveSlot { slot: slot.clone() })
         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
 
     write_atomically(&directory.join(ACTIVE_SLOT_FILE), contents.as_bytes())
 }
 
-pub(crate) fn save_path(directory: &Path, slot: u16) -> PathBuf {
-    directory.join(format!("{slot}.save"))
+pub(crate) fn save_path(directory: &Path, slot: &SlotId) -> PathBuf {
+    slot_file_path(directory, slot, "save")
 }
 
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

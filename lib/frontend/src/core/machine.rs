@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fluxemu_database::ProgramDatabase;
+use fluxemu_environment::SlotId;
 use fluxemu_graphics::{
     api::{GraphicsApi, software::Software},
     texture::{Dynamic, Nearest, OwnedTexture},
@@ -28,7 +29,7 @@ use crate::{
 pub(super) struct MachineContext<G: GraphicsApi> {
     pub(super) machine: Arc<Machine>,
     pub(super) controller: Controller,
-    pub(super) save_slot: Option<u16>,
+    pub(super) save_slot: Option<SlotId>,
     pub(super) _save_flusher: Option<SaveFlusher>,
     pub(super) graphics_jobs: Arc<JobQueue<G>>,
     pub(super) graphics_resources: Resources,
@@ -131,7 +132,7 @@ impl<P: Platform> FrontendCore<P> {
         });
 
         let save_flusher = save_location.as_ref().and_then(|(directory, slot)| {
-            let path = save_path(directory, *slot);
+            let path = save_path(directory, slot);
 
             let baseline = open_save(&machine, &path, self.environment.check_archive_hashes)?;
 

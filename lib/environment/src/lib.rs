@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, num::Wrapping, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use audio::AudioSettings;
 use confique::Config;
@@ -20,6 +20,9 @@ pub mod graphics;
 pub mod input;
 pub mod profile;
 pub mod simulation;
+pub mod slot;
+
+pub use slot::{SlotId, SlotName, SlotNameError};
 
 #[derive(Config, Serialize, Deserialize, Debug, Clone)]
 pub struct Environment {
@@ -42,7 +45,7 @@ pub struct Environment {
     #[config(env = "FLUXEMU_SHADER_DIRECTORY")]
     pub shader_directory: PathBuf,
     pub rom_stores: IndexMap<String, RomStoreSpecification>,
-    pub active_snapshot_slot: Wrapping<u16>,
+    pub active_snapshot_slot: SlotId,
     pub check_archive_hashes: bool,
     pub save_flush_interval: Duration,
     pub snapshot_screenshots: bool,

@@ -16,6 +16,7 @@ mod spawn;
 
 pub use core::{FrontendCore, FrontendEvent, InputRouting, SessionId};
 
+pub use fluxemu_environment::{SlotId, SlotName, SlotNameError};
 pub use library::{Identification, LibraryEntry};
 pub use metadata::{SlotInfo, SlotKind, SlotMetadata};
 pub use platform::Platform;
