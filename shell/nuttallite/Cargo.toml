@@ -25,7 +25,7 @@ board-config = "lcd-4.1"
 target = "thumbv7em-nuttx-eabihf"
 target-cpu = "cortex-m7"
 # This is a tight fit. When adding major pieces of code that will be linked in, ensure it still builds for this board
-opt-level = "3"
+opt-level = "2"
 firmware-file = "nuttx.hex"
 runner = ["teensy_loader_cli", "--mcu=TEENSY41", "-w", "-v"]
 
