@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fluxemu_program::{ProgramId, RomId};
 use rmp::Marker;
@@ -69,7 +69,26 @@ pub(crate) struct ArchiveWriter<'a> {
 }
 
 impl<'a> ArchiveWriter<'a> {
-    pub fn new(
+    pub fn write(
+        output: &'a mut Vec<u8>,
+        kind: ArchiveKind,
+        identity: &Identity,
+        keys: impl IntoIterator<Item = EntryKey>,
+        mut write_entry: impl FnMut(&EntryKey, &mut Vec<u8>) -> Result<(), SnapshotError>,
+    ) -> Result<(), SnapshotError> {
+        let keys: BTreeSet<_> = keys.into_iter().collect();
+        let mut writer = Self::new(output, kind, identity)?;
+
+        for key in &keys {
+            writer.entry(key, |output| write_entry(key, output))?;
+        }
+
+        writer.finish();
+
+        Ok(())
+    }
+
+    fn new(
         output: &'a mut Vec<u8>,
         kind: ArchiveKind,
         identity: &Identity,
@@ -94,12 +113,12 @@ impl<'a> ArchiveWriter<'a> {
         })
     }
 
-    pub fn entry(
+    fn entry(
         &mut self,
-        key: EntryKey,
+        key: &EntryKey,
         write: impl FnOnce(&mut Vec<u8>) -> Result<(), SnapshotError>,
     ) -> Result<(), SnapshotError> {
-        rmp_serde::encode::write(self.output, &key)?;
+        rmp_serde::encode::write(self.output, key)?;
 
         let length_offset = write_length_placeholder(self.output, Marker::Bin32);
         let payload_offset = self.output.len();
@@ -117,7 +136,7 @@ impl<'a> ArchiveWriter<'a> {
         Ok(())
     }
 
-    pub fn finish(self) {
+    fn finish(self) {
         patch_length(self.output, self.entries_length_offset, self.entry_count);
 
         let hash = blake3::hash(&self.output[DOCUMENT_OFFSET..]);

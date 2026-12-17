@@ -32,53 +32,56 @@ impl ExclusiveRuntimeGuard<'_> {
         let registry = runtime.component_registry();
         let memory = runtime.memory_registry();
 
-        let mut writer = ArchiveWriter::new(
+        let save_paths = memory.sorted_save_paths();
+        let previous = previous
+            .map(|previous| ArchiveReader::open(previous, ArchiveKind::Save, false))
+            .transpose()?;
+
+        let current = registry
+            .sorted_paths()
+            .into_iter()
+            .filter(|path| registry.has_save(path))
+            .map(|path| EntryKey::Component(path.clone()))
+            .chain(
+                save_paths
+                    .iter()
+                    .map(|path| EntryKey::Memory((*path).clone())),
+            );
+        let carried = previous
+            .iter()
+            .flat_map(ArchiveReader::entries)
+            .map(|(key, _)| key)
+            .filter(|key| match key {
+                EntryKey::Component(path) => !registry.has_save(path),
+                EntryKey::Memory(path) => !save_paths.contains(&path),
+                EntryKey::Scheduler | EntryKey::Input(_) => false,
+            })
+            .cloned();
+
+        ArchiveWriter::write(
             output,
             ArchiveKind::Save,
             &machine_identity(runtime.machine()),
-        )?;
-
-        for path in registry.sorted_paths() {
-            if registry.has_save(path) {
-                writer.entry(EntryKey::Component(path.clone()), |output| {
-                    registry.store_component_save(path, output)
-                })?;
-            }
-        }
-
-        let save_paths = memory.sorted_save_paths();
-
-        for path in &save_paths {
-            writer.entry(EntryKey::Memory((*path).clone()), |output| {
-                memory.read_region(path, output);
+            current.chain(carried),
+            |key, output| {
+                match key {
+                    EntryKey::Component(path) if registry.has_save(path) => {
+                        return registry.store_component_save(path, output);
+                    }
+                    EntryKey::Memory(path) if save_paths.contains(&path) => {
+                        memory.read_region(path, output);
+                    }
+                    _ => output.extend_from_slice(
+                        previous
+                            .as_ref()
+                            .and_then(|previous| previous.entry(key))
+                            .expect("Every other key was carried from the previous save"),
+                    ),
+                }
 
                 Ok(())
-            })?;
-        }
-
-        if let Some(previous) = previous {
-            let previous = ArchiveReader::open(previous, ArchiveKind::Save, false)?;
-
-            for (key, bytes) in previous.entries() {
-                let known = match key {
-                    EntryKey::Component(path) => registry.has_save(path),
-                    EntryKey::Memory(path) => save_paths.contains(&path),
-                    EntryKey::Scheduler | EntryKey::Input(_) => true,
-                };
-
-                if !known {
-                    writer.entry(key.clone(), |output| {
-                        output.extend_from_slice(bytes);
-
-                        Ok(())
-                    })?;
-                }
-            }
-        }
-
-        writer.finish();
-
-        Ok(())
+            },
+        )
     }
 
     pub fn load_save(&self, bytes: &[u8], check_hash: bool) -> Result<(), SnapshotError> {

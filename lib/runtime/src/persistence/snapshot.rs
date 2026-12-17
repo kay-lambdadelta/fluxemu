@@ -90,43 +90,51 @@ impl ExclusiveRuntimeGuard<'_> {
             registry.interact_dyn(path, timestamp, |_| {});
         }
 
-        let mut writer =
-            ArchiveWriter::new(output, ArchiveKind::Snapshot, &machine_identity(machine))?;
+        let keys = std::iter::once(EntryKey::Scheduler)
+            .chain(
+                registry
+                    .sorted_paths()
+                    .into_iter()
+                    .map(|path| EntryKey::Component(path.clone())),
+            )
+            .chain(
+                memory
+                    .sorted_paths()
+                    .into_iter()
+                    .map(|path| EntryKey::Memory(path.clone())),
+            )
+            .chain(
+                machine
+                    .input_devices
+                    .keys()
+                    .map(|path| EntryKey::Input(path.clone())),
+            );
 
-        writer.entry(EntryKey::Scheduler, |output| {
-            let record = SchedulerRecord {
-                safe_advance_timestamp: timestamp,
-                queue: machine.scheduler.queue.capture(&registry)?,
-            };
+        ArchiveWriter::write(
+            output,
+            ArchiveKind::Snapshot,
+            &machine_identity(machine),
+            keys,
+            |key, output| match key {
+                EntryKey::Scheduler => {
+                    let record = SchedulerRecord {
+                        safe_advance_timestamp: timestamp,
+                        queue: machine.scheduler.queue.capture(&registry)?,
+                    };
 
-            rmp_serde::encode::write(output, &record)?;
+                    rmp_serde::encode::write(output, &record)?;
 
-            Ok(())
-        })?;
+                    Ok(())
+                }
+                EntryKey::Component(path) => registry.store_component(path, output),
+                EntryKey::Memory(path) => {
+                    memory.read_region(path, output);
 
-        for path in registry.sorted_paths() {
-            writer.entry(EntryKey::Component(path.clone()), |output| {
-                registry.store_component(path, output)
-            })?;
-        }
-
-        for path in memory.sorted_paths() {
-            writer.entry(EntryKey::Memory(path.clone()), |output| {
-                memory.read_region(path, output);
-
-                Ok(())
-            })?;
-        }
-
-        for (path, input_device) in sorted_input_devices(machine) {
-            writer.entry(EntryKey::Input(path.clone()), |output| {
-                input_device.store_state(timestamp, output)
-            })?;
-        }
-
-        writer.finish();
-
-        Ok(())
+                    Ok(())
+                }
+                EntryKey::Input(path) => machine.input_devices[path].store_state(timestamp, output),
+            },
+        )
     }
 
     pub fn read_primary_framebuffer<G: GraphicsApi, T>(
