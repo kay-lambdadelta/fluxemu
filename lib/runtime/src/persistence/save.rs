@@ -2,7 +2,7 @@ use crate::{
     machine::ExclusiveRuntimeGuard,
     persistence::{
         ArchiveKind, SnapshotError,
-        archive::{ArchiveReader, ArchiveWriter, EntryKey},
+        archive::{ArchiveReader, EntryKey, write_archive},
         snapshot::machine_identity,
     },
     scheduler::Period,
@@ -55,7 +55,7 @@ impl ExclusiveRuntimeGuard<'_> {
             })
             .cloned();
 
-        ArchiveWriter::write(
+        write_archive(
             output,
             ArchiveKind::Save,
             &machine_identity(runtime.machine()),

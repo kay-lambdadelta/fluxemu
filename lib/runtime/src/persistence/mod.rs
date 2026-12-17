@@ -15,6 +15,7 @@ pub use section::{
     InMemoryState, PersistentComponentState, Section, capture_in_memory_clone,
     restore_in_memory_take,
 };
+pub use snapshot::snapshot_hash;
 pub(crate) use snapshot::{ComponentRecord, TaskRecord, TaskTiming};
 
 #[derive(Debug, Error)]
@@ -33,6 +34,8 @@ pub enum SnapshotError {
     Corrupt,
     #[error("Archive entry is too large")]
     EntryTooLarge,
+    #[error("Archive has too many entries")]
+    TooManyEntries,
     #[error("Archive was made for a different program")]
     WrongProgram,
     #[error("Component {0} does not exist in this machine")]

@@ -10,7 +10,7 @@ use crate::{
     machine::{ExclusiveRuntimeGuard, Machine},
     persistence::{
         ArchiveKind, SnapshotError,
-        archive::{ArchiveReader, ArchiveWriter, EntryKey, Identity},
+        archive::{ArchiveReader, EntryKey, Identity, stored_hash, write_archive},
     },
     scheduler::{
         Period,
@@ -76,6 +76,10 @@ fn rom_ids(specification: &Manifest) -> Vec<RomId> {
         .collect()
 }
 
+pub fn snapshot_hash(bytes: &[u8]) -> Result<[u8; blake3::OUT_LEN], SnapshotError> {
+    stored_hash(bytes, ArchiveKind::Snapshot)
+}
+
 impl ExclusiveRuntimeGuard<'_> {
     pub fn store_snapshot(&self, output: &mut Vec<u8>) -> Result<(), SnapshotError> {
         let runtime = self.runtime();
@@ -103,7 +107,7 @@ impl ExclusiveRuntimeGuard<'_> {
                     .map(|path| EntryKey::Input(path.clone())),
             );
 
-        ArchiveWriter::write(
+        write_archive(
             output,
             ArchiveKind::Snapshot,
             &machine_identity(machine),

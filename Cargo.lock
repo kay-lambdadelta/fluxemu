@@ -2580,7 +2580,6 @@ dependencies = [
  "sdd",
  "serde",
  "serde_with",
- "strum",
  "thin-vec",
  "thiserror 2.0.21",
  "tracing",
