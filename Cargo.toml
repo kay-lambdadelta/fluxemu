@@ -132,6 +132,7 @@ toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 udev = "0.9"
+url = { version = "2.5", features = ["serde"] }
 uuid = {
   version = "1.29",
   features = [
