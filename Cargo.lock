@@ -2303,6 +2303,7 @@ dependencies = [
  "serde_with",
  "strum",
  "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -8530,6 +8531,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]
