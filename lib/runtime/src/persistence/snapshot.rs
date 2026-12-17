@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     ResourcePath, RuntimeHandle,
     graphics::{DisplayGeometry, Handle},
-    input::ErasedGuestInputDevice,
     machine::{ExclusiveRuntimeGuard, Machine},
     persistence::{
         ArchiveKind, SnapshotError,
@@ -86,23 +85,17 @@ impl ExclusiveRuntimeGuard<'_> {
 
         let timestamp = machine.scheduler.safe_advance_timestamp();
 
-        for path in registry.sorted_paths() {
+        for path in registry.paths() {
             registry.interact_dyn(path, timestamp, |_| {});
         }
 
         let keys = std::iter::once(EntryKey::Scheduler)
             .chain(
                 registry
-                    .sorted_paths()
-                    .into_iter()
+                    .paths()
                     .map(|path| EntryKey::Component(path.clone())),
             )
-            .chain(
-                memory
-                    .sorted_paths()
-                    .into_iter()
-                    .map(|path| EntryKey::Memory(path.clone())),
-            )
+            .chain(memory.paths().map(|path| EntryKey::Memory(path.clone())))
             .chain(
                 machine
                     .input_devices
@@ -159,8 +152,7 @@ impl ExclusiveRuntimeGuard<'_> {
     pub fn save_regions(&self) -> Vec<ResourcePath> {
         self.runtime()
             .memory_registry()
-            .sorted_save_paths()
-            .into_iter()
+            .save_paths()
             .cloned()
             .collect()
     }
@@ -216,8 +208,8 @@ impl ExclusiveRuntimeGuard<'_> {
             return Err(SnapshotError::WrongProgram);
         }
 
-        let component_paths = registry.sorted_paths();
-        let memory_paths = memory.sorted_paths();
+        let component_paths = registry.paths();
+        let memory_paths = memory.paths();
 
         if reader.entry_count()
             != 1 + component_paths.len() + memory_paths.len() + machine.input_devices.len()
@@ -273,15 +265,13 @@ impl ExclusiveRuntimeGuard<'_> {
             queue,
         } = prepared;
 
-        let component_paths = registry.sorted_paths();
-
-        for path in &component_paths {
-            let record = reader.entry(&EntryKey::Component((*path).clone())).unwrap();
+        for path in registry.paths() {
+            let record = reader.entry(&EntryKey::Component(path.clone())).unwrap();
 
             registry.load_component_state(path, record)?;
         }
 
-        for path in memory.sorted_paths() {
+        for path in memory.paths() {
             memory.write_region(path, reader.entry(&EntryKey::Memory(path.clone())).unwrap());
         }
 
@@ -291,7 +281,7 @@ impl ExclusiveRuntimeGuard<'_> {
 
         restore_memory_maps(runtime);
 
-        for (path, input_device) in sorted_input_devices(machine) {
+        for (path, input_device) in &machine.input_devices {
             let state = reader
                 .entry(&EntryKey::Input(path.clone()))
                 .ok_or_else(|| SnapshotError::MissingInput(path.clone()))?;
@@ -299,7 +289,7 @@ impl ExclusiveRuntimeGuard<'_> {
             input_device.load_state(state)?;
         }
 
-        for path in component_paths {
+        for path in registry.paths() {
             registry
                 .interact_dyn(path, Period::ZERO, |component| component.state_restored())
                 .unwrap();
@@ -310,15 +300,6 @@ impl ExclusiveRuntimeGuard<'_> {
 
         Ok(())
     }
-}
-
-fn sorted_input_devices(machine: &Machine) -> Vec<(&ResourcePath, &dyn ErasedGuestInputDevice)> {
-    machine
-        .input_devices
-        .iter()
-        .map(|(path, input_device)| (path, &**input_device))
-        .sorted_by_key(|(path, _)| *path)
-        .collect()
 }
 
 fn restore_memory_maps(runtime: &RuntimeHandle) {

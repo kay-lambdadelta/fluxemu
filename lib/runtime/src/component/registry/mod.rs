@@ -712,17 +712,14 @@ impl<'a> ComponentRegistry<'a> {
         Some(self.data().metadata.get(path)?.id)
     }
 
-    pub(crate) fn sorted_paths(&self) -> Vec<&'a ComponentPath> {
-        let mut paths: Vec<_> = self
-            .runtime
+    pub(crate) fn paths(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &'a ComponentPath> + Clone + use<'a> {
+        self.runtime
             .machine()
             .component_registry_data
             .metadata
             .keys()
-            .collect();
-        paths.sort_unstable();
-
-        paths
     }
 
     pub(crate) fn codec(&self, path: &ComponentPath) -> Option<&'a ComponentCodec> {
@@ -869,7 +866,7 @@ impl<'a> ComponentRegistry<'a> {
     }
 
     pub(crate) fn restore_requeued_deadlines(&self, deadlines: &HashMap<ResourcePath, Period>) {
-        for path in self.sorted_paths() {
+        for path in self.paths() {
             let Some(id) = self.id_for_path(path) else {
                 continue;
             };

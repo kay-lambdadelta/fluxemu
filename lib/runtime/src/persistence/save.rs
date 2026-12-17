@@ -15,12 +15,10 @@ impl ExclusiveRuntimeGuard<'_> {
         !self
             .runtime()
             .memory_registry()
-            .sorted_save_paths()
-            .is_empty()
-            || registry
-                .sorted_paths()
-                .into_iter()
-                .any(|path| registry.has_save(path))
+            .save_paths()
+            .next()
+            .is_none()
+            || registry.paths().any(|path| registry.has_save(path))
     }
 
     pub fn store_save(
@@ -32,14 +30,13 @@ impl ExclusiveRuntimeGuard<'_> {
         let registry = runtime.component_registry();
         let memory = runtime.memory_registry();
 
-        let save_paths = memory.sorted_save_paths();
+        let save_paths: Vec<_> = memory.save_paths().collect();
         let previous = previous
             .map(|previous| ArchiveReader::open(previous, ArchiveKind::Save, false))
             .transpose()?;
 
         let current = registry
-            .sorted_paths()
-            .into_iter()
+            .paths()
             .filter(|path| registry.has_save(path))
             .map(|path| EntryKey::Component(path.clone()))
             .chain(
@@ -94,7 +91,7 @@ impl ExclusiveRuntimeGuard<'_> {
             return Err(SnapshotError::WrongProgram);
         }
 
-        for path in memory.sorted_save_paths() {
+        for path in memory.save_paths() {
             if let Some(region) = reader.entry(&EntryKey::Memory(path.clone())) {
                 let expected = memory.region_size(path).unwrap();
 
@@ -128,7 +125,7 @@ impl ExclusiveRuntimeGuard<'_> {
 
         let mut loaded = Vec::new();
 
-        for path in registry.sorted_paths() {
+        for path in registry.paths() {
             if registry.has_save(path)
                 && let Some(record) = reader.entry(&EntryKey::Component(path.clone()))
             {
@@ -137,7 +134,7 @@ impl ExclusiveRuntimeGuard<'_> {
             }
         }
 
-        for path in memory.sorted_save_paths() {
+        for path in memory.save_paths() {
             if let Some(region) = reader.entry(&EntryKey::Memory(path.clone())) {
                 memory.write_region(path, region);
             }

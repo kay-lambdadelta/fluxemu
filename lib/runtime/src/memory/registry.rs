@@ -322,24 +322,21 @@ impl<'a> MemoryRegistry<'a> {
         self.data().id_for_path(path)
     }
 
-    pub fn sorted_paths(&self) -> Vec<&'a ResourcePath> {
-        let mut paths: Vec<_> = self
-            .runtime
+    pub fn paths(&self) -> impl ExactSizeIterator<Item = &'a ResourcePath> + Clone + use<'a> {
+        self.runtime
             .machine()
             .memory_registry_data
             .id_for_path
             .keys()
-            .collect();
-        paths.sort_unstable();
-
-        paths
     }
 
-    pub fn sorted_save_paths(&self) -> Vec<&'a ResourcePath> {
-        let mut paths = self.sorted_paths();
-        paths.retain(|path| self.data().region(self.id_for_path(path).unwrap()).sram);
+    pub fn save_paths(&self) -> impl Iterator<Item = &'a ResourcePath> + Clone + use<'a> {
+        let data = &self.runtime.machine().memory_registry_data;
 
-        paths
+        data.id_for_path
+            .iter()
+            .filter(|(_, id)| data.region(**id).sram)
+            .map(|(path, _)| path)
     }
 
     pub fn read_region(&self, path: &ResourcePath, output: &mut Vec<u8>) {
