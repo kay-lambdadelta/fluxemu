@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxemu_runtime::machine::Machine;
+use fluxemu_runtime::{machine::Machine, scheduler::Period};
 use rand::RngExt;
 use ringbuffer::{ConstGenericRingBuffer, RingBuffer};
 use rust_i18n::t;
@@ -16,7 +16,7 @@ pub use super::{
 };
 use crate::{
     audio::mixer::AudioMixer,
-    simulation_controller::{BetweenRuns, HOLD_INTERVAL, HookSlot, SharedState},
+    simulation_controller::{BetweenRuns, HookSlot, SharedState},
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -107,24 +107,27 @@ pub fn simulation_controller_loop(
             continue;
         }
 
-        let hold = if let Some(HookSlot(hook)) = &mut *shared.between_runs.lock().unwrap() {
-            let mut between_runs = BetweenRuns {
-                machine: &machine,
-                audio_mixer: &audio_mixer,
-                speed_adjustment: &shared.speed_adjustment,
-                hold: false,
+        let (hold, run_limit) =
+            if let Some(HookSlot(hook)) = &mut *shared.between_runs.lock().unwrap() {
+                let mut between_runs = BetweenRuns {
+                    machine: &machine,
+                    audio_mixer: &audio_mixer,
+                    speed_adjustment: &shared.speed_adjustment,
+                    state_generation: &shared.state_generation,
+                    hold: false,
+                    run_limit: None,
+                };
+
+                hook(&mut between_runs);
+
+                (between_runs.hold, between_runs.run_limit)
+            } else {
+                (false, None)
             };
 
-            hook(&mut between_runs);
-
-            between_runs.hold
-        } else {
-            false
-        };
-
-        if hold {
+        if hold || run_limit == Some(Period::ZERO) {
             next_deadline = None;
-            std::thread::sleep(HOLD_INTERVAL);
+            std::thread::park();
 
             continue;
         }
@@ -137,10 +140,20 @@ pub fn simulation_controller_loop(
         let speed = f32::from_bits(shared.speed.load(Ordering::Relaxed))
             * f32::from_bits(shared.speed_adjustment.load(Ordering::Relaxed));
         let guest_timeslice = execution_timeslice * speed;
+        let full_run = Period::checked_from_num(guest_timeslice).unwrap_or_default();
+        let (guest_run, limited) = match run_limit {
+            Some(limit) if limit < full_run => (limit, true),
+            _ => (full_run, false),
+        };
+        let host_timeslice = if limited {
+            guest_run.to_num::<f32>() / speed
+        } else {
+            execution_timeslice
+        };
 
         let runtime_guard = machine.enter_runtime();
         let start = Instant::now();
-        runtime_guard.run_duration(Duration::from_secs_f32(guest_timeslice));
+        runtime_guard.run(guest_run);
         audio_mixer.extract_machine_samples(&runtime_guard, speed);
         let measured_execution_time = start.elapsed().as_secs_f32();
         drop(runtime_guard);
@@ -161,7 +174,7 @@ pub fn simulation_controller_loop(
         } else {
             deadline
         };
-        let deadline = deadline + Duration::from_secs_f32(execution_timeslice);
+        let deadline = deadline + Duration::from_secs_f32(host_timeslice);
         next_deadline = Some(deadline);
 
         let raw_sleep_time = deadline.saturating_duration_since(now).as_secs_f32();
@@ -180,6 +193,10 @@ pub fn simulation_controller_loop(
             let overshoot = actual_slept - biased_sleep_time;
             sleep_overshoot_ema =
                 OVERSHOOT_EMA_ALPHA * sleep_overshoot_ema + (1.0 - OVERSHOOT_EMA_ALPHA) * overshoot;
+        }
+
+        if limited {
+            continue;
         }
 
         let total_iteration_time = start.elapsed().as_secs_f32();
