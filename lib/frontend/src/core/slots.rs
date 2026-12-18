@@ -16,7 +16,7 @@ use crate::{
         SlotInfo, SlotKind, SlotMetadata, delete_slot, list_slots, next_free_slot, read_metadata,
         write_metadata,
     },
-    save::{active_save_slot, program_directory, set_active_save_slot},
+    save::{program_directory, set_active_save_slot},
     snapshot,
 };
 
@@ -71,11 +71,11 @@ impl<P: Platform> FrontendCore<P> {
         &self,
         session: SessionId,
         program: &ProgramId,
-        directory: &Path,
+        preferred: SlotId,
     ) -> Option<SlotId> {
         let claimed = self.save_slots_claimed_elsewhere(session, program);
 
-        std::iter::once(active_save_slot(directory))
+        std::iter::once(preferred)
             .chain((0..=u16::MAX).map(SlotId::Numeric))
             .find(|slot| !claimed.contains(slot))
     }
@@ -275,6 +275,12 @@ impl<P: Platform> FrontendCore<P> {
         self.machine_context(session)
             .and_then(|context| context.save_slot.clone())
             .unwrap_or_default()
+    }
+
+    pub fn prefer_save_slot(&mut self, session: SessionId, slot: SlotId) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.preferred_save_slot = Some(slot);
+        }
     }
 
     pub fn use_save_slot(&mut self, session: SessionId, slot: SlotId) {

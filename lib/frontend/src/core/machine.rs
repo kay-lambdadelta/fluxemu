@@ -21,7 +21,7 @@ use super::{FrontendCore, SessionId};
 use crate::{
     Platform,
     machine::FactoryManager,
-    save::{SaveFlusher, open_save, program_directory, save_path},
+    save::{SaveFlusher, active_save_slot, open_save, program_directory, save_path},
     simulation_controller::Controller,
     spawn::spawn,
 };
@@ -101,6 +101,7 @@ impl<P: Platform> FrontendCore<P> {
         // NOTE: This will block the ui
         current_session.bring_down_machine();
         let saves_enabled = current_session.saves_enabled;
+        let preferred_save_slot = current_session.preferred_save_slot.take();
 
         initialize_graphics(&sealed_machine_builder);
 
@@ -128,7 +129,8 @@ impl<P: Platform> FrontendCore<P> {
             .and_then(|specification| {
                 let directory =
                     program_directory(&self.environment.save_directory, &specification.id);
-                let slot = self.available_save_slot(session, &specification.id, &directory);
+                let preferred = preferred_save_slot.unwrap_or_else(|| active_save_slot(&directory));
+                let slot = self.available_save_slot(session, &specification.id, preferred);
 
                 if slot.is_none() {
                     tracing::error!("Every save slot is in use, progress will not be saved");
