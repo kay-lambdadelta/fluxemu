@@ -247,6 +247,12 @@ impl<P: Platform> FrontendCore<P> {
             .map(|context| &context.controller)
     }
 
+    pub fn audio_mixer(&self, session: SessionId) -> Option<&Arc<AudioMixer>> {
+        self.sessions
+            .get(&session)
+            .map(|session| &session.audio_mixer)
+    }
+
     pub fn set_rom_stores(
         &mut self,
         rom_stores: IndexMap<String, RomStoreSpecification>,

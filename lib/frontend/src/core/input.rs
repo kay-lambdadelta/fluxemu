@@ -384,6 +384,35 @@ impl<P: Platform> FrontendCore<P> {
         }
     }
 
+    pub fn release_host_inputs(&mut self, host_device: HostInputDeviceInstanceId) {
+        let Some(host_input_device_state) = self.host_input_devices.get(&host_device) else {
+            return;
+        };
+
+        let held_inputs: Vec<_> = host_input_device_state
+            .gui_relevant_input_state
+            .keys()
+            .copied()
+            .collect();
+        let sessions: Vec<_> = self.sessions.keys().copied().collect();
+
+        for input_id in held_inputs {
+            for &session in &sessions {
+                self.insert_input(
+                    session,
+                    host_device,
+                    input_id,
+                    input_id.shape().neutral(),
+                    true,
+                );
+            }
+        }
+
+        if let Some(host_input_device_state) = self.host_input_devices.get_mut(&host_device) {
+            host_input_device_state.gui_relevant_input_state.clear();
+        }
+    }
+
     pub fn register_gamepad(
         &mut self,
         id: HostInputDeviceInstanceId,
@@ -519,6 +548,23 @@ impl<P: Platform> FrontendCore<P> {
                 )
             })
             .collect();
+    }
+
+    pub fn reset_guest_input_device(&mut self, session: SessionId) {
+        let first_device = self.machine(session).and_then(|machine| {
+            machine
+                .enter_runtime()
+                .input_devices()
+                .keys()
+                .min()
+                .cloned()
+        });
+
+        self.control_guest_input_device(session, first_device);
+
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.input_device_selection = InputDeviceSelection::FirstAvailable;
+        }
     }
 
     pub fn unregister_gamepad(&mut self, id: HostInputDeviceInstanceId) {
