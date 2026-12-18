@@ -159,6 +159,7 @@ fluxemu-input = { path = "lib/input" }
 fluxemu-locale = { path = "lib/locale" }
 fluxemu-macros = { path = "lib/macros" }
 fluxemu-math = { path = "lib/math" }
+fluxemu-netplay = { path = "lib/netplay" }
 fluxemu-paths = { path = "lib/paths" }
 fluxemu-platform = { path = "lib/platform" }
 fluxemu-program = { path = "lib/program" }

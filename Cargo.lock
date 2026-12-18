@@ -2486,6 +2486,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluxemu-netplay"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "futures",
+ "rustc-hash 2.1.5",
+ "serde",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "fluxemu-nuttallite-board-esp32p4-pico-wifi-waveshare"
 version = "0.0.1"
 dependencies = [
