@@ -16,7 +16,7 @@ mod spawn;
 
 pub use core::{
     FrontendCore, FrontendEvent, HostInputDeviceView, InputRouting, LiveInputChange,
-    LiveInputTarget, SessionId,
+    LiveInputTarget, LoadSnapshotError, SessionId,
 };
 
 pub use fluxemu_environment::{SlotId, SlotName, SlotNameError};

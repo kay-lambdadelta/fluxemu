@@ -26,6 +26,7 @@ use tokio::{
 use self::{input::HostInputDeviceState, machine::MachineContext, session::Session};
 pub use self::{
     input::{HostInputDeviceView, InputRouting},
+    machine::LoadSnapshotError,
     session::{LiveInputChange, LiveInputTarget, SessionId},
 };
 #[cfg(feature = "shader-support")]
@@ -432,6 +433,18 @@ impl<P: Platform> FrontendCore<P> {
             session.speed_locked = locked;
             session.apply_speed(fast_forward_speed);
         }
+    }
+
+    pub fn set_snapshot_loading_locked(&mut self, session: SessionId, locked: bool) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.snapshot_loading_locked = locked;
+        }
+    }
+
+    pub fn can_load_snapshot(&self, session: SessionId) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|session| !session.snapshot_loading_locked)
     }
 
     pub fn set_live_input_target(&mut self, session: SessionId, target: LiveInputTarget) {

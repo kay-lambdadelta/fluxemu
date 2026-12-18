@@ -13,6 +13,7 @@ use fluxemu_program::{Manifest, ProgramManager, RomId};
 use fluxemu_runtime::{
     graphics::{DisplayGeometry, JobQueue, Resources},
     machine::{Machine, builder::SealedMachineBuilder},
+    persistence::SnapshotError,
 };
 use nalgebra::Vector2;
 use palette::{Srgba, named::BLACK};
@@ -25,6 +26,16 @@ use crate::{
     simulation_controller::Controller,
     spawn::spawn,
 };
+
+#[derive(Debug, thiserror::Error)]
+pub enum LoadSnapshotError {
+    #[error("Session has no running machine")]
+    NoMachine,
+    #[error("Snapshot loading is locked for this session")]
+    Locked,
+    #[error(transparent)]
+    Snapshot(#[from] SnapshotError),
+}
 
 pub(super) struct MachineContext<G: GraphicsApi> {
     pub(super) machine: Arc<Machine>,
@@ -228,6 +239,49 @@ impl<P: Platform> FrontendCore<P> {
         self.sessions.get(&session).is_some_and(|session| {
             session.machine_initialization.is_some() || session.pending_machine.is_some()
         })
+    }
+
+    pub fn capture_snapshot_bytes(&self, session: SessionId) -> Option<Vec<u8>> {
+        let context = self.machine_context(session)?;
+        let mut bytes = Vec::new();
+
+        match context
+            .machine
+            .enter_runtime_exclusive()
+            .store_snapshot(&mut bytes)
+        {
+            Ok(()) => Some(bytes),
+            Err(error) => {
+                tracing::error!("Could not capture snapshot: {}", error);
+                None
+            }
+        }
+    }
+
+    pub fn load_snapshot_bytes(
+        &self,
+        session: SessionId,
+        snapshot: &[u8],
+    ) -> Result<(), LoadSnapshotError> {
+        let (Some(context), Some(session_state)) =
+            (self.machine_context(session), self.sessions.get(&session))
+        else {
+            return Err(LoadSnapshotError::NoMachine);
+        };
+
+        if session_state.snapshot_loading_locked {
+            return Err(LoadSnapshotError::Locked);
+        }
+
+        context.controller.bump_state_generation();
+        context
+            .machine
+            .enter_runtime_exclusive()
+            .load_snapshot(snapshot, self.environment.check_archive_hashes)?;
+        session_state.audio_mixer.clear();
+        self.apply_held_inputs(session);
+
+        Ok(())
     }
 
     pub(super) fn start_machine_initialization(

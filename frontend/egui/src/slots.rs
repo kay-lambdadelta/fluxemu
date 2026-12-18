@@ -257,6 +257,7 @@ impl<P: Platform> Frontend<P> {
         actions: &mut Vec<Action>,
     ) {
         let slot = &info.slot;
+        let can_load = self.core.can_load_snapshot(self.session);
         let list = self.slot_list(kind);
 
         if list.pending_delete.as_ref() == Some(slot) {
@@ -275,7 +276,10 @@ impl<P: Platform> Frontend<P> {
 
         match kind {
             SlotKind::Snapshot => {
-                if ui.button(t!("slots.load")).clicked() {
+                if ui
+                    .add_enabled(can_load, Button::new(t!("slots.load")))
+                    .clicked()
+                {
                     actions.push(Action::Load(slot.clone()));
                 }
 

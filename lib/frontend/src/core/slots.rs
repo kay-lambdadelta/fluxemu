@@ -211,12 +211,20 @@ impl<P: Platform> FrontendCore<P> {
         session: SessionId,
         source: impl FnOnce(&Path) -> PathBuf,
     ) -> bool {
+        if !self.can_load_snapshot(session) {
+            tracing::warn!("Snapshot loading is locked for this session");
+
+            return false;
+        }
+
         let (Some(context), Some(directory)) = (
             self.machine_context(session),
             self.slot_directory(session, SlotKind::Snapshot),
         ) else {
             return false;
         };
+
+        context.controller.bump_state_generation();
 
         let loaded = snapshot::load_snapshot(
             &context.machine,
@@ -244,8 +252,10 @@ impl<P: Platform> FrontendCore<P> {
     }
 
     pub fn can_undo_load_snapshot(&self, session: SessionId) -> bool {
-        self.slot_directory(session, SlotKind::Snapshot)
-            .is_some_and(|directory| snapshot::undo_load_path(&directory).exists())
+        self.can_load_snapshot(session)
+            && self
+                .slot_directory(session, SlotKind::Snapshot)
+                .is_some_and(|directory| snapshot::undo_load_path(&directory).exists())
     }
 
     pub fn undo_load_snapshot(&self, session: SessionId) {
