@@ -32,7 +32,7 @@ use fluxemu_database::ProgramDatabase;
 use fluxemu_frontend::notification::notification_channel;
 use fluxemu_paths::load_environment;
 use fluxemu_program::{DigestCache, ProgramManager};
-use redb::Database;
+use redb::{ConcurrencyMode, Database};
 use tokio::runtime::Runtime;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{
@@ -107,7 +107,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("FluxEMU v{}", env!("CARGO_PKG_VERSION"));
 
     let runtime = Runtime::new()?;
-    let program_database = ProgramDatabase::new(Database::create(&environment.database_location)?)?;
+    let program_database = ProgramDatabase::new(
+        Database::builder()
+            .set_concurrency_mode(ConcurrencyMode::MultiWriter)
+            .create(&environment.database_location)?,
+    )?;
     let program_manager = ProgramManager::with_digest_cache(
         environment.rom_stores.clone(),
         DigestCache::try_open(&environment.digest_cache_location),

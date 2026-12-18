@@ -8,7 +8,7 @@ use fluxemu_database::ProgramDatabase;
 use fluxemu_paths::load_environment;
 use fluxemu_program::{DigestCache, ProgramManager, RomStoreSpecification, SystemId};
 use futures::channel::mpsc;
-use redb::Database;
+use redb::{ConcurrencyMode, Database};
 use tokio::{runtime::Runtime, task::spawn_blocking};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::{
@@ -64,8 +64,11 @@ fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         let args = Cli::parse();
         let writes_database = args.writes_database();
 
-        let program_database =
-            ProgramDatabase::new(Database::create(&environment.database_location)?)?;
+        let program_database = ProgramDatabase::new(
+            Database::builder()
+                .set_concurrency_mode(ConcurrencyMode::MultiWriter)
+                .create(&environment.database_location)?,
+        )?;
 
         let program_manager = ProgramManager::with_digest_cache(
             environment.rom_stores.clone(),
