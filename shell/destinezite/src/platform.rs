@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::audio::CpalAudioRuntime;
 
+const IDENTITY_VARIABLE: &str = "FLUXEMU_IDENTITY";
 const KEYRING_SERVICE: &str = "fluxemu";
 const KEYRING_USER: &str = "identity";
 #[cfg(target_os = "linux")]
@@ -61,6 +62,22 @@ impl<R: GraphicsRuntime, const EXTERNAL_FILE_DIALOGS_SUPPORTED: bool> fluxemu_fr
     }
 
     async fn load_identity() -> Result<Seed, Box<dyn Error + Send + Sync>> {
+        if let Some(hex) = std::env::var_os(IDENTITY_VARIABLE) {
+            let hex = Zeroizing::new(hex.into_string().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{IDENTITY_VARIABLE} is not valid UTF-8"),
+                )
+            })?);
+
+            tracing::warn!(
+                "Using the player identity from {}, this should be used for debugging only",
+                IDENTITY_VARIABLE
+            );
+
+            return Ok(Seed::from_hex(&hex)?);
+        }
+
         let store = match SecretStore::open().await {
             Ok(store) => store,
             Err(error) => {
