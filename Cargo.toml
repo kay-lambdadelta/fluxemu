@@ -65,7 +65,7 @@ keyboard-types = { version = "0.8", default-features = false, features = ["serde
 keyring = "4.2"
 libc = "0.2"
 libseat = "0.2"
-lucide-icons = "1.91"
+lucide-icons = "1.94"
 md-5 = "0.11"
 memmap2 = "0.9"
 ml-dsa = { version = "0.1", default-features = false, features = ["alloc", "zeroize"] }
@@ -146,7 +146,7 @@ wgpu = "30.0"
 winit = "0.30"
 xkbcommon = "0.9"
 zeroize = { version = "1.9", features = ["derive"] }
-zip = "9.9"
+zip = "9.10"
 
 fluxemu-audio = { path = "lib/audio" }
 fluxemu-database = { path = "lib/database" }
