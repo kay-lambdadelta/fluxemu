@@ -23,6 +23,12 @@ use crate::{
     wire::{Message, WireError, decode, encode},
 };
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Snapshot {
+    pub timestamp: Period,
+    pub data: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InputChange {
     pub timestamp: Period,
@@ -142,7 +148,7 @@ pub(crate) struct Session {
     peers: HashMap<PlayerId, PeerState, FxBuildHasher>,
     pending: Vec<InputChange>,
     log: Vec<InputChange>,
-    snapshots: VecDeque<(Period, Vec<u8>)>,
+    snapshots: VecDeque<Snapshot>,
     pending_checksums: BTreeMap<Period, [u8; 32]>,
     final_checksums: BTreeMap<Period, [u8; 32]>,
     initial_timestamp: Period,
@@ -162,11 +168,11 @@ impl Session {
         identity: MachineIdentity,
         role: Role,
         local_devices: impl IntoIterator<Item = ResourcePath>,
-        initial_snapshot: Option<(Period, Vec<u8>)>,
+        initial_snapshot: Option<Snapshot>,
     ) -> Self {
         let initial_timestamp = initial_snapshot
             .as_ref()
-            .map_or(Period::ZERO, |(timestamp, _)| *timestamp);
+            .map_or(Period::ZERO, |snapshot| snapshot.timestamp);
         let snapshots = initial_snapshot.into_iter().collect();
 
         Self {
@@ -283,9 +289,9 @@ impl Session {
         peer: PlayerId,
         machine: &Arc<Machine>,
         assigned_devices: BTreeSet<ResourcePath>,
-    ) -> Result<(Period, (Period, Vec<u8>)), SnapshotError> {
+    ) -> Result<(Period, Snapshot), SnapshotError> {
         let snapshot = capture_snapshot(machine)?;
-        let replay_from = snapshot.0;
+        let replay_from = snapshot.timestamp;
         let confirmed = self.confirmed.max(replay_from);
 
         self.add_peer_at(peer, replay_from, assigned_devices);
@@ -566,12 +572,12 @@ impl Session {
 
             let snapshot = capture_snapshot(machine)?;
             self.pending_checksums
-                .insert(checkpoint, snapshot_hash(&snapshot.1)?);
+                .insert(checkpoint, snapshot_hash(&snapshot.data)?);
 
             if self
                 .snapshots
                 .back()
-                .is_none_or(|(snapshot_time, _)| *snapshot_time < snapshot.0)
+                .is_none_or(|latest| latest.timestamp < snapshot.timestamp)
             {
                 self.snapshots.push_back(snapshot);
             }
@@ -586,7 +592,7 @@ impl Session {
         if self
             .snapshots
             .back()
-            .is_none_or(|(snapshot_time, _)| now - *snapshot_time >= snapshot_interval)
+            .is_none_or(|latest| now - latest.timestamp >= snapshot_interval)
         {
             self.snapshots.push_back(capture_snapshot(machine)?);
         }
@@ -695,7 +701,7 @@ impl Session {
         let index = self
             .snapshots
             .iter()
-            .rposition(|(snapshot_time, _)| *snapshot_time <= timestamp)
+            .rposition(|snapshot| snapshot.timestamp <= timestamp)
             .ok_or(RollbackError::Desync { timestamp })?;
 
         self.snapshots.truncate(index + 1);
@@ -706,19 +712,19 @@ impl Session {
         let target = runtime_guard.safe_advance_timestamp();
 
         {
-            let (snapshot_time, snapshot) = &self.snapshots[index];
+            let snapshot = &self.snapshots[index];
 
             let replay = &self.log[self
                 .log
-                .partition_point(|logged| logged.timestamp < *snapshot_time)..];
+                .partition_point(|logged| logged.timestamp < snapshot.timestamp)..];
 
             tracing::debug!(
                 "Rolling back to {} for an input at {}",
-                snapshot_time,
+                snapshot.timestamp,
                 timestamp
             );
 
-            runtime_guard.load_snapshot(snapshot, false)?;
+            runtime_guard.load_snapshot(&snapshot.data, false)?;
 
             for change in replay {
                 if insert_change(&runtime_guard, change).is_err() {
@@ -739,11 +745,14 @@ impl Session {
                 continue;
             }
 
-            let mut snapshot = Vec::new();
-            runtime_guard.store_snapshot(&mut snapshot)?;
+            let mut data = Vec::new();
+            runtime_guard.store_snapshot(&mut data)?;
             self.pending_checksums
-                .insert(checkpoint, snapshot_hash(&snapshot)?);
-            self.snapshots.push_back((checkpoint, snapshot));
+                .insert(checkpoint, snapshot_hash(&data)?);
+            self.snapshots.push_back(Snapshot {
+                timestamp: checkpoint,
+                data,
+            });
         }
 
         if target > position {
@@ -764,14 +773,14 @@ impl Session {
         let Some(keep_from) = self
             .snapshots
             .iter()
-            .rposition(|(snapshot_time, _)| *snapshot_time <= confirmed)
+            .rposition(|snapshot| snapshot.timestamp <= confirmed)
         else {
             return;
         };
 
         self.snapshots.drain(..keep_from);
 
-        let oldest_snapshot = self.snapshots[0].0;
+        let oldest_snapshot = self.snapshots[0].timestamp;
         let stale = self
             .log
             .partition_point(|logged| logged.timestamp < oldest_snapshot);
@@ -916,12 +925,15 @@ fn duration_to_period(duration: Duration) -> Period {
     Period::from_num(duration.as_secs_f64())
 }
 
-pub(crate) fn capture_snapshot(machine: &Arc<Machine>) -> Result<(Period, Vec<u8>), SnapshotError> {
+pub(crate) fn capture_snapshot(machine: &Arc<Machine>) -> Result<Snapshot, SnapshotError> {
     let runtime_guard = machine.enter_runtime_exclusive();
-    let mut snapshot = Vec::new();
-    runtime_guard.store_snapshot(&mut snapshot)?;
+    let mut data = Vec::new();
+    runtime_guard.store_snapshot(&mut data)?;
 
-    Ok((runtime_guard.safe_advance_timestamp(), snapshot))
+    Ok(Snapshot {
+        timestamp: runtime_guard.safe_advance_timestamp(),
+        data,
+    })
 }
 
 fn insert_change(runtime_guard: &RuntimeGuard<'_>, change: &InputChange) -> Result<(), LateInput> {
