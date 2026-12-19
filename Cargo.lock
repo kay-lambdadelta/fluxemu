@@ -2500,6 +2500,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "serde",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "url",
 ]

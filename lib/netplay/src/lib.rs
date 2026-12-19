@@ -6,5 +6,6 @@ pub use crate::transport::{
 
 mod machine_identity;
 mod session;
+mod stream;
 mod transport;
 mod wire;
