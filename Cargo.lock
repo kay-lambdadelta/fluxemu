@@ -2490,10 +2490,17 @@ name = "fluxemu-netplay"
 version = "0.0.1"
 dependencies = [
  "bytes",
+ "fluxemu-identity",
+ "fluxemu-input",
+ "fluxemu-program",
+ "fluxemu-runtime",
  "futures",
+ "rmp-serde",
+ "ron",
  "rustc-hash 2.1.5",
  "serde",
  "thiserror 2.0.21",
+ "tracing",
  "url",
 ]
 

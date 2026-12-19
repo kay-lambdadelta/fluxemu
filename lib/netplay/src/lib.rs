@@ -4,4 +4,7 @@ pub use crate::transport::{
     TransportError, TransportInfo, TransportRegistry,
 };
 
+mod machine_identity;
+mod session;
 mod transport;
+mod wire;
