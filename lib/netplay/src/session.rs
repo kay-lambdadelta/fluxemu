@@ -140,6 +140,12 @@ pub(crate) enum Role {
     Guest,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Desynced {
+    pub peer_id: PlayerId,
+    pub timestamp: Period,
+}
+
 pub(crate) struct Session {
     settings: Settings,
     identity: MachineIdentity,
@@ -158,7 +164,7 @@ pub(crate) struct Session {
     confirmed: Period,
     status: SessionStatus,
     failure: Option<RollbackError>,
-    desynced: Vec<(PlayerId, Period)>,
+    desynced: Vec<Desynced>,
     hold_waker: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
@@ -356,7 +362,7 @@ impl Session {
         self.failure.as_ref()
     }
 
-    pub fn take_desynced(&mut self) -> Vec<(PlayerId, Period)> {
+    pub fn take_desynced(&mut self) -> Vec<Desynced> {
         std::mem::take(&mut self.desynced)
     }
 
@@ -846,7 +852,7 @@ impl Session {
                 Role::Host => {
                     tracing::error!("Peer desynced at {}, removing it", timestamp);
                     self.remove_peer(peer_id);
-                    self.desynced.push((peer_id, timestamp));
+                    self.desynced.push(Desynced { peer_id, timestamp });
                 }
                 Role::Guest => {
                     if self.failure.is_none() {
